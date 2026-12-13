@@ -66,7 +66,12 @@ func roundMoney(val float64) float64 {
 }
 
 func getBillItemsLocked(billID string) []BillItem {
-	rows, err := DB.Query("SELECT product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion FROM bill_items WHERE bill_id = ?", billID)
+	rows, err := DB.Query(`SELECT bi.product_id, bi.name_en, bi.name_ta, bi.hsn, bi.barcode, bi.qty, bi.price,
+		CASE WHEN COALESCE(bi.mrp, 0) > 0 THEN bi.mrp WHEN COALESCE(p.mrp, 0) > 0 THEN p.mrp ELSE bi.price END,
+		bi.gst_pct, bi.amount, bi.gst_portion
+		FROM bill_items bi
+		LEFT JOIN products p ON bi.product_id = p.id
+		WHERE bi.bill_id = ?`, billID)
 	if err != nil {
 		return []BillItem{}
 	}
@@ -74,7 +79,7 @@ func getBillItemsLocked(billID string) []BillItem {
 	var items []BillItem
 	for rows.Next() {
 		var it BillItem
-		if err := rows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
+		if err := rows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.MRP, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
 			items = append(items, it)
 		}
 	}
@@ -214,6 +219,7 @@ func createTables() error {
 		barcode TEXT,
 		qty REAL NOT NULL,
 		price REAL NOT NULL,
+		mrp REAL DEFAULT 0,
 		gst_pct REAL NOT NULL,
 		amount REAL NOT NULL,
 		gst_portion REAL DEFAULT 0,
@@ -317,6 +323,7 @@ func createTables() error {
 		hsn TEXT,
 		qty REAL NOT NULL,
 		price REAL NOT NULL,
+		mrp REAL DEFAULT 0,
 		gst_pct REAL NOT NULL,
 		amount REAL NOT NULL,
 		condition TEXT DEFAULT 'restock',
@@ -346,6 +353,7 @@ func createTables() error {
 	}
 	_, _ = DB.Exec("ALTER TABLE bills ADD COLUMN cash_paid REAL DEFAULT 0")
 	_, _ = DB.Exec("ALTER TABLE bills ADD COLUMN upi_paid REAL DEFAULT 0")
+	_, _ = DB.Exec("ALTER TABLE bill_items ADD COLUMN mrp REAL DEFAULT 0")
 	return nil
 }
 
@@ -789,10 +797,20 @@ func CreateBill(bill Bill) (Bill, error) {
 
 	// Insert bill items & deduct stock
 	for _, it := range bill.Items {
+		itemMRP := it.MRP
+		if itemMRP <= 0 {
+			var prodMRP float64
+			_ = tx.QueryRow("SELECT COALESCE(mrp, 0) FROM products WHERE id = ?", it.ProductID).Scan(&prodMRP)
+			if prodMRP > 0 {
+				itemMRP = prodMRP
+			} else {
+				itemMRP = it.Price
+			}
+		}
 		_, err = tx.Exec(`INSERT INTO bill_items 
-			(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			bill.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, it.GSTPct, it.Amount, it.GSTPortion,
+			(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, mrp, gst_pct, amount, gst_portion)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			bill.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, itemMRP, it.GSTPct, it.Amount, it.GSTPortion,
 		)
 		if err != nil {
 			return bill, fmt.Errorf("insert bill item failed: %w", err)
@@ -958,10 +976,20 @@ func UpdateBill(bill Bill) (Bill, error) {
 
 	// 5. Insert new bill items and apply new stock deductions
 	for _, it := range bill.Items {
+		itemMRP := it.MRP
+		if itemMRP <= 0 {
+			var prodMRP float64
+			_ = tx.QueryRow("SELECT COALESCE(mrp, 0) FROM products WHERE id = ?", it.ProductID).Scan(&prodMRP)
+			if prodMRP > 0 {
+				itemMRP = prodMRP
+			} else {
+				itemMRP = it.Price
+			}
+		}
 		_, err = tx.Exec(`INSERT INTO bill_items 
-			(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			bill.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, it.GSTPct, it.Amount, it.GSTPortion,
+			(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, mrp, gst_pct, amount, gst_portion)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			bill.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, itemMRP, it.GSTPct, it.Amount, it.GSTPortion,
 		)
 		if err != nil {
 			return bill, fmt.Errorf("insert bill item failed: %w", err)
@@ -1112,11 +1140,16 @@ func GetBills(from, to string) ([]Bill, error) {
 
 	// Fetch items for each bill
 	for i := range list {
-		iRows, err := DB.Query("SELECT product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion FROM bill_items WHERE bill_id = ?", list[i].ID)
+		iRows, err := DB.Query(`SELECT bi.product_id, bi.name_en, bi.name_ta, bi.hsn, bi.barcode, bi.qty, bi.price,
+			CASE WHEN COALESCE(bi.mrp, 0) > 0 THEN bi.mrp WHEN COALESCE(p.mrp, 0) > 0 THEN p.mrp ELSE bi.price END,
+			bi.gst_pct, bi.amount, bi.gst_portion
+			FROM bill_items bi
+			LEFT JOIN products p ON bi.product_id = p.id
+			WHERE bi.bill_id = ?`, list[i].ID)
 		if err == nil {
 			for iRows.Next() {
 				var it BillItem
-				if err := iRows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
+				if err := iRows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.MRP, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
 					list[i].Items = append(list[i].Items, it)
 				}
 			}
@@ -1151,12 +1184,17 @@ func GetBillByID(id string) (Bill, error) {
 		}
 	}
 
-	rows, err := DB.Query("SELECT product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion FROM bill_items WHERE bill_id = ?", b.ID)
+	rows, err := DB.Query(`SELECT bi.product_id, bi.name_en, bi.name_ta, bi.hsn, bi.barcode, bi.qty, bi.price,
+		CASE WHEN COALESCE(bi.mrp, 0) > 0 THEN bi.mrp WHEN COALESCE(p.mrp, 0) > 0 THEN p.mrp ELSE bi.price END,
+		bi.gst_pct, bi.amount, bi.gst_portion
+		FROM bill_items bi
+		LEFT JOIN products p ON bi.product_id = p.id
+		WHERE bi.bill_id = ?`, b.ID)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var it BillItem
-			if err := rows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
+			if err := rows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.MRP, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
 				b.Items = append(b.Items, it)
 			}
 		}
@@ -2628,9 +2666,9 @@ func RestoreBillsAndMoves(bills []Bill, moves []StockMove) error {
 		_, _ = tx.Exec("DELETE FROM bill_items WHERE bill_id = ?", b.ID)
 		for _, it := range b.Items {
 			_, err = tx.Exec(`INSERT INTO bill_items 
-				(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				b.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, it.GSTPct, it.Amount, it.GSTPortion,
+				(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, mrp, gst_pct, amount, gst_portion)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				b.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, it.MRP, it.GSTPct, it.Amount, it.GSTPortion,
 			)
 			if err != nil {
 				return err

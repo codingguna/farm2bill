@@ -1187,13 +1187,14 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	}
 	curY += bH + scaleY(3*vMult)
 
-	// 3. Items Table
-	w0 := scaleX(10) // #
-	w2 := scaleX(26) // HSN
-	w3 := scaleX(18) // Qty
-	w4 := scaleX(30) // Unit Rate
-	w5 := scaleX(34) // Total Amount
-	w1 := width - (w0 + w2 + w3 + w4 + w5)
+	// 3. Items Table (S.No | Description | Qty | MRP | Disc. % | Net Price | Amount)
+	w0 := scaleX(9)  // S.No
+	w2 := scaleX(14) // Qty
+	w3 := scaleX(23) // MRP
+	w4 := scaleX(22) // Disc. %
+	w5 := scaleX(24) // Net Price (Selling Price)
+	w6 := scaleX(26) // Amount
+	w1 := width - (w0 + w2 + w3 + w4 + w5 + w6)
 
 	x0 := left
 	x1 := x0 + w0
@@ -1201,7 +1202,8 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	x3 := x2 + w2
 	x4 := x3 + w3
 	x5 := x4 + w4
-	x6 := right
+	x6 := x5 + w5
+	x7 := right
 
 	hH := scaleY(7 * vMult)
 	fillRect(left, curY, right, curY+hH, hBrushHeader)
@@ -1211,13 +1213,15 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	drawLine(x3, curY, x3, curY+hH, hPenBorder)
 	drawLine(x4, curY, x4, curY+hH, hPenBorder)
 	drawLine(x5, curY, x5, curY+hH, hPenBorder)
+	drawLine(x6, curY, x6, curY+hH, hPenBorder)
 
 	drawText("#", x0, curY, x1, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 	drawText("Description of Goods", x1+scaleX(2), curY, x2-scaleX(2), curY+hH, fTableH, colorBlack, DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("HSN", x2, curY, x3, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("Qty", x3, curY, x4, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("Unit Rate", x4, curY, x5-scaleX(2), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("Total Amount", x5, curY, x6-scaleX(2), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("Qty", x2, curY, x3, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("MRP Price", x3, curY, x4-scaleX(1.5), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("Disc. %", x4, curY, x5, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("Net Price", x5, curY, x6-scaleX(1.5), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("Amount", x6, curY, x7-scaleX(1.5), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 	curY += hH
 
 	for idx, it := range bill.Items {
@@ -1231,6 +1235,7 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 		drawLine(x3, curY, x3, curY+rH, hPenBorder)
 		drawLine(x4, curY, x4, curY+rH, hPenBorder)
 		drawLine(x5, curY, x5, curY+rH, hPenBorder)
+		drawLine(x6, curY, x6, curY+rH, hPenBorder)
 
 		drawText(fmt.Sprintf("%d", idx+1), x0, curY, x1, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		nameEn := it.NameEn
@@ -1240,8 +1245,11 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 		nameTa := it.NameTa
 
 		if !isHalf && nameTa != "" {
-			drawText(nameEn, x1+scaleX(2), curY+scaleY(1*vMult), x2-scaleX(2), curY+scaleY(5.5*vMult), fTableB, colorBlack, DT_LEFT|DT_NOPREFIX)
-			drawText(nameTa, x1+scaleX(2), curY+scaleY(5.5*vMult), x2-scaleX(2), curY+scaleY(9.5*vMult), fTableTa, colorDarkGray, DT_LEFT|DT_NOPREFIX)
+			drawText(nameEn, x1+scaleX(2), curY+scaleY(0.8*vMult), x2-scaleX(2), curY+scaleY(4.8*vMult), fTableB, colorBlack, DT_LEFT|DT_NOPREFIX)
+			drawText(nameTa, x1+scaleX(2), curY+scaleY(4.6*vMult), x2-scaleX(2), curY+scaleY(7.8*vMult), fTableTa, colorDarkGray, DT_LEFT|DT_NOPREFIX)
+			if it.HSN != "" {
+				drawText("HSN: "+it.HSN, x1+scaleX(2), curY+scaleY(7.5*vMult), x2-scaleX(2), curY+scaleY(10.2*vMult), fDecl, colorMuted, DT_LEFT|DT_NOPREFIX)
+			}
 		} else {
 			displayName := nameEn
 			if isHalf && nameTa != "" {
@@ -1250,10 +1258,21 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 			drawText(displayName, x1+scaleX(2), curY, x2-scaleX(2), curY+rH, fTableB, colorBlack, DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		}
 
-		drawText(it.HSN, x2, curY, x3, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-		drawText(fmt.Sprintf("%.2f", it.Qty), x3, curY, x4, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-		drawText(fmt.Sprintf("₹%.2f", it.Price), x4, curY, x5-scaleX(2), curY+rH, fTableR, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-		drawText(fmt.Sprintf("₹%.2f", it.Amount), x5, curY, x6-scaleX(2), curY+rH, fTableB, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		mrp := it.MRP
+		if mrp <= 0 {
+			mrp = it.Price
+		}
+		discText := "0%"
+		if mrp > it.Price && mrp > 0 {
+			discPct := ((mrp - it.Price) / mrp) * 100
+			discText = fmt.Sprintf("%.1f%%", discPct)
+		}
+
+		drawText(fmt.Sprintf("%.2f", it.Qty), x2, curY, x3, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		drawText(fmt.Sprintf("₹%.2f", mrp), x3, curY, x4-scaleX(1.5), curY+rH, fTableR, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		drawText(discText, x4, curY, x5, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		drawText(fmt.Sprintf("₹%.2f", it.Price), x5, curY, x6-scaleX(1.5), curY+rH, fTableR, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		drawText(fmt.Sprintf("₹%.2f", it.Amount), x6, curY, x7-scaleX(1.5), curY+rH, fTableB, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		curY += rH
 	}
 
@@ -1269,6 +1288,7 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 			drawLine(x3, curY, x3, tBottom, hPenBorder)
 			drawLine(x4, curY, x4, tBottom, hPenBorder)
 			drawLine(x5, curY, x5, tBottom, hPenBorder)
+			drawLine(x6, curY, x6, tBottom, hPenBorder)
 			curY = minBottomStartY
 		} else {
 			curY += scaleY(3 * vMult)

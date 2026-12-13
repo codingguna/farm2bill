@@ -200,6 +200,7 @@ type BillItem struct {
 	Barcode    string  `json:"barcode"`
 	Qty        float64 `json:"qty"`
 	Price      float64 `json:"price"`
+	MRP        float64 `json:"mrp"`
 	GSTPct     float64 `json:"gstPct"`
 	Amount     float64 `json:"amount"`
 	GSTPortion float64 `json:"gstPortion"`
