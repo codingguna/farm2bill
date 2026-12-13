@@ -1375,8 +1375,20 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	}
 
 	// 5. Grand Total Row
+	totalSavings := 0.0
+	for _, it := range bill.Items {
+		if it.MRP > it.Price && it.MRP > 0 {
+			totalSavings += (it.MRP - it.Price) * it.Qty
+		}
+	}
+	if bill.Discount > 0 {
+		totalSavings += bill.Discount
+	}
 	drawLine(left, curY, right, curY, hPenThick)
 	curY += scaleY(1 * vMult)
+	if totalSavings > 0.005 {
+		drawText(fmt.Sprintf("You Saved ₹%.2f on MRP Today!", totalSavings), left+scaleX(2), curY, right-scaleX(86), curY+scaleY(6.5*vMult), fSubBold, colorDarkGreen, DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	}
 	drawText("GRAND TOTAL:", right-scaleX(85), curY, right-scaleX(36), curY+scaleY(6.5*vMult), fTotal, colorBlack, DT_RIGHT|DT_VCENTER|DT_NOPREFIX)
 	drawText(fmt.Sprintf("₹%.2f", bill.GrandTotal), right-scaleX(36), curY, right, curY+scaleY(6.5*vMult), fTotal, colorBlack, DT_RIGHT|DT_VCENTER|DT_NOPREFIX)
 	curY += scaleY(6.5 * vMult)
@@ -1696,6 +1708,19 @@ func drawReceipt80mmGDI(hdc uintptr, bill *db.Bill, s *db.Settings) {
 	curY += scaleY(2)
 	drawText(fmt.Sprintf("GRAND TOTAL: ₹%.2f", bill.GrandTotal), left, curY, right, curY+scaleY(5.5), fTotal80, colorBlack, DT_CENTER|DT_NOPREFIX)
 	curY += scaleY(5.8)
+	save80 := 0.0
+	for _, it := range bill.Items {
+		if it.MRP > it.Price && it.MRP > 0 {
+			save80 += (it.MRP - it.Price) * it.Qty
+		}
+	}
+	if bill.Discount > 0 {
+		save80 += bill.Discount
+	}
+	if save80 > 0.005 {
+		drawText(fmt.Sprintf("You Saved ₹%.2f on MRP Today!", save80), left, curY, right, curY+scaleY(4.0), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4.2)
+	}
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
 

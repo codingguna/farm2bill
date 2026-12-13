@@ -218,6 +218,18 @@ const PrintEngine = {
         <div class="grand-total-box center">
           GRAND TOTAL: ${this.formatINR(bill.grandTotal)}
         </div>
+        ${(() => {
+          let mrpSave = 0;
+          (bill.items || []).forEach(it => {
+            const qty = Number(it.qty) || 0;
+            const net = Number(it.price) || 0;
+            const mrp = Number(it.mrp) > 0 ? Number(it.mrp) : net;
+            if (mrp > net) mrpSave += (mrp - net) * qty;
+          });
+          const totalSave = mrpSave + Math.max(0, Number(bill.discount) || 0);
+          if (totalSave <= 0.005) return '';
+          return `<div class="center" style="font-size:10.5px; font-weight:800; color:#15803d; margin:2px 0 4px 0;">You Saved ${this.formatINR(totalSave)} on MRP Today!</div>`;
+        })()}
 
         <div class="right" style="font-size:11px;">
           Paid: <b>${this.formatINR(bill.paid)}</b> (${this.formatPayMode(bill)}) &nbsp;|&nbsp; Balance: ${this.formatINR(bill.balance)}
@@ -356,12 +368,14 @@ const PrintEngine = {
     let totalCgstAll = 0;
     let totalSgstAll = 0;
     let totalTaxAll = 0;
+    let totalMrpSavings = 0;
 
     const rows = (bill.items || []).map((it, idx) => {
       const qty = Number(it.qty) || 0;
       const netPrice = Number(it.price) || 0;
       const lineAmt = Number(it.amount) || (qty * netPrice);
       const mrp = Number(it.mrp) > 0 ? Number(it.mrp) : netPrice;
+      if (mrp > netPrice) totalMrpSavings += (mrp - netPrice) * qty;
       const taxRate = Number(it.gstPct !== undefined ? it.gstPct : (s.gstDefaultPct || 5));
 
       // Calculate discount % per unit (MRP - NetPrice)
@@ -616,6 +630,11 @@ const PrintEngine = {
               <span class="total-val">${this.formatINR(bill.grandTotal)}</span>
             </div>
           </div>
+          ${(() => {
+            const totalSave = totalMrpSavings + Math.max(0, Number(bill.discount) || 0);
+            if (totalSave <= 0.005) return '';
+            return `<div style="text-align:center; font-size:10.5px; font-weight:800; color:#15803d; background:#f0fdf4; border:1px solid #bbf7d0; padding:3px 8px; margin-bottom:4px; border-radius:3px;">You Saved ${this.formatINR(totalSave)} on MRP Today!</div>`;
+          })()}
 
           ${(() => {
             const showBank = !(s && s.showBankDetails === false);
