@@ -14,5 +14,5 @@ Whenever building a new release or update (or running `build.bat` / `installer.i
    - Increment `CACHE_NAME` (e.g. `'farm2bill-v17'` → `'farm2bill-v18'`) whenever any file under `web/static/` changes.
 3. **Stylesheet Cache-Busters** (`web/static/index.html`):
    - Increment `?v=<n>` on `css/style.css?v=...` and `css/print.css?v=...` whenever CSS changes.
-4. **Build Script Cleanup** (`build.bat`):
-   - Ensure stale older installers in `output\` do not get confused with the newly built version.
+4. **Build Script Output** (`build.bat`):
+   - Keep all previous versioned installers (`Farm2Bill_Setup_v*.exe`) in `output\`; do not delete older versions.
