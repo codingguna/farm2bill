@@ -67,7 +67,7 @@ jobs:
           $installerName = "Farm2Bill_Setup_v$version.exe"
           $title = "${{ inputs.release_title }}".Trim()
           if ([string]::IsNullOrWhiteSpace($title)) {
-            $title = "Farm2Bill $tag — Multi-FPO Production Release"
+            $title = "Farm2Bill $tag - Common POS Software for FPOs (Paper to Paperless)"
           }
 
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
