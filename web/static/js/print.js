@@ -144,17 +144,20 @@ const PrintEngine = {
   render80mm(bill, settings) {
     const s = settings || {};
     const cust = (bill && bill.customer) || {};
-    const itemsHtml = (bill.items || []).map(it => `
+    const itemsHtml = (bill.items || []).map(it => {
+      const itemName = (it.nameEn || it.nameTa || '-').trim();
+      const hsnLine = it.hsn ? `<div style="font-size:8.5px; font-weight:normal; color:#333; margin-top:1px;">HSN: ${it.hsn}</div>` : '';
+      return `
       <tr>
-        <td colspan="4" class="bold">${it.nameEn || ''} <span style="font-size:10px;">(${it.nameTa || ''})</span></td>
-      </tr>
-      <tr>
-        <td style="width:25%">${it.hsn || '-'}</td>
-        <td class="center" style="width:25%">${it.qty || 0}</td>
-        <td class="right" style="width:25%">${Number(it.price || 0).toFixed(2)}</td>
-        <td class="right bold" style="width:25%">${Number(it.amount || 0).toFixed(2)}</td>
-      </tr>
-    `).join('');
+        <td class="left item-col" style="width:54%; padding-right:4px; word-break:break-word; overflow-wrap:break-word;">
+          <div class="bold">${itemName}</div>
+          ${hsnLine}
+        </td>
+        <td class="center num-col" style="width:10%; padding-right:2px; white-space:nowrap;">${it.qty || 0}</td>
+        <td class="right num-col" style="width:17%; padding-right:2px; white-space:nowrap;">${Number(it.price || 0).toFixed(2)}</td>
+        <td class="right bold num-col" style="width:19%; white-space:nowrap;">${Number(it.amount || 0).toFixed(2)}</td>
+      </tr>`;
+    }).join('');
 
     const taxLines80 = bill.gstOn ? `
       <div>Taxable Amount: ${this.formatINR(bill.taxable)}</div>
@@ -196,10 +199,10 @@ const PrintEngine = {
         <table>
           <thead>
             <tr style="border-bottom:1px dashed #000;">
-              <th class="left" style="width:25%">HSN</th>
-              <th class="center" style="width:25%">Qty</th>
-              <th class="right" style="width:25%">Rate</th>
-              <th class="right" style="width:25%">Amt</th>
+              <th class="left" style="width:54%; padding-right:4px;">Item</th>
+              <th class="center" style="width:10%; padding-right:2px;">Qty</th>
+              <th class="right" style="width:17%; padding-right:2px;">Rate</th>
+              <th class="right" style="width:19%;">Amt</th>
             </tr>
           </thead>
           <tbody>

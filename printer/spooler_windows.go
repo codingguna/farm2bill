@@ -1526,6 +1526,47 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	}
 }
 
+// wrapReceiptText wraps text cleanly into lines of at most maxChars runes,
+// splitting long words only when a single word exceeds maxChars.
+func wrapReceiptText(text string, maxChars int) []string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return []string{"-"}
+	}
+	if maxChars <= 0 {
+		return []string{text}
+	}
+	words := strings.Fields(text)
+	var lines []string
+	cur := ""
+	for _, w := range words {
+		wRunes := []rune(w)
+		if cur == "" {
+			for len(wRunes) > maxChars {
+				lines = append(lines, string(wRunes[:maxChars]))
+				wRunes = wRunes[maxChars:]
+			}
+			cur = string(wRunes)
+			continue
+		}
+		if len([]rune(cur))+1+len(wRunes) <= maxChars {
+			cur += " " + w
+		} else {
+			lines = append(lines, cur)
+			cur = ""
+			for len(wRunes) > maxChars {
+				lines = append(lines, string(wRunes[:maxChars]))
+				wRunes = wRunes[maxChars:]
+			}
+			cur = string(wRunes)
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
 // drawReceipt80mmGDI renders the exact 80mm thermal receipt template (bill1) using vector GDI
 func drawReceipt80mmGDI(hdc uintptr, bill *db.Bill, s *db.Settings) {
 	scaleX, scaleY, _, pageWidth, _, createFont, createPen, _, drawText, drawLine, _, _, cleanup := setupGDIHelpers(hdc)
@@ -1656,28 +1697,49 @@ func drawReceipt80mmGDI(hdc uintptr, bill *db.Bill, s *db.Settings) {
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
 
-	// 2. Items Table
-	drawText("HSN", left, curY, left+scaleX(20), curY+scaleY(4), fBold80, colorBlack, DT_LEFT|DT_NOPREFIX)
-	drawText("Qty", left+scaleX(20), curY, left+scaleX(36), curY+scaleY(4), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
-	drawText("Rate", left+scaleX(36), curY, left+scaleX(53), curY+scaleY(4), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
-	drawText("Amt", left+scaleX(53), curY, right, curY+scaleY(4), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	// 2. Items Table (Item | Qty | Rate | Amt — single-language wrapped in col 1)
+	colItemR := left + scaleX(39)
+	colQtyL := colItemR + scaleX(0.8)
+	colQtyR := left + scaleX(47)
+	colRateL := colQtyR + scaleX(0.8)
+	colRateR := left + scaleX(59)
+	colAmtL := colRateR + scaleX(0.8)
+
+	drawText("Item", left, curY, colItemR, curY+scaleY(4), fBold80, colorBlack, DT_LEFT|DT_NOPREFIX)
+	drawText("Qty", colQtyL, curY, colQtyR, curY+scaleY(4), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
+	drawText("Rate", colRateL, curY, colRateR, curY+scaleY(4), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	drawText("Amt", colAmtL, curY, right, curY+scaleY(4), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
 	curY += scaleY(4.5)
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
 
 	for _, it := range bill.Items {
-		itemTitle := it.NameEn
-		if it.NameTa != "" {
-			itemTitle += " (" + it.NameTa + ")"
+		itemTitle := strings.TrimSpace(it.NameEn)
+		if itemTitle == "" {
+			itemTitle = strings.TrimSpace(it.NameTa)
 		}
-		drawText(itemTitle, left, curY, right, curY+scaleY(4), fBold80, colorBlack, DT_LEFT|DT_NOPREFIX)
-		curY += scaleY(4)
+		if itemTitle == "" {
+			itemTitle = "-"
+		}
+		nameLines := wrapReceiptText(itemTitle, 22)
 
-		drawText(it.HSN, left, curY, left+scaleX(20), curY+scaleY(3.8), fText80, colorBlack, DT_LEFT|DT_NOPREFIX)
-		drawText(fmt.Sprintf("%.0f", it.Qty), left+scaleX(20), curY, left+scaleX(36), curY+scaleY(3.8), fText80, colorBlack, DT_CENTER|DT_NOPREFIX)
-		drawText(fmt.Sprintf("%.2f", it.Price), left+scaleX(36), curY, left+scaleX(53), curY+scaleY(3.8), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
-		drawText(fmt.Sprintf("%.2f", it.Amount), left+scaleX(53), curY, right, curY+scaleY(3.8), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
-		curY += scaleY(4.5)
+		rowTopY := curY
+		drawText(fmt.Sprintf("%.0f", it.Qty), colQtyL, rowTopY, colQtyR, rowTopY+scaleY(3.8), fText80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		drawText(fmt.Sprintf("%.2f", it.Price), colRateL, rowTopY, colRateR, rowTopY+scaleY(3.8), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+		drawText(fmt.Sprintf("%.2f", it.Amount), colAmtL, rowTopY, right, rowTopY+scaleY(3.8), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+
+		for _, nl := range nameLines {
+			drawText(nl, left, curY, colItemR, curY+scaleY(3.6), fBold80, colorBlack, DT_LEFT|DT_NOPREFIX)
+			curY += scaleY(3.6)
+		}
+		if strings.TrimSpace(it.HSN) != "" {
+			drawText("HSN: "+strings.TrimSpace(it.HSN), left, curY, colItemR, curY+scaleY(3.1), fSub80, colorDarkGray, DT_LEFT|DT_NOPREFIX)
+			curY += scaleY(3.2)
+		}
+		if curY < rowTopY+scaleY(4.2) {
+			curY = rowTopY + scaleY(4.2)
+		}
+		curY += scaleY(1.0)
 	}
 
 	drawLine(left, curY, right, curY, hPenDashed)
