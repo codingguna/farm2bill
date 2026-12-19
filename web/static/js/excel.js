@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Siraazhi Pro POS — Multi-Format Excel (.xlsx) & CSV Export Engine
+   Farm2Bill — Multi-Format Excel (.xlsx) & CSV Export Engine
    
    WHAT IT IS:
      Client-side spreadsheet generation engine utilizing SheetJS (XLSX).
@@ -98,7 +98,7 @@ const ExportEngine = {
     XLSX.utils.book_append_sheet(wb, wsSales, 'Sales Register');
     XLSX.utils.book_append_sheet(wb, wsItems, 'Item-Wise Lines');
 
-    const fileName = `Siraazhi_Sales_Register_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const fileName = `Farm2Bill_Sales_Register_${new Date().toISOString().slice(0, 10)}.xlsx`;
     XLSX.writeFile(wb, fileName);
   },
 
@@ -159,7 +159,7 @@ const ExportEngine = {
     const wsHSN = XLSX.utils.json_to_sheet(hsnSheetData);
     XLSX.utils.book_append_sheet(wb, wsHSN, 'HSN Summary');
 
-    const fileName = `Siraazhi_GSTR1_CA_Report_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const fileName = `Farm2Bill_GSTR1_CA_Report_${new Date().toISOString().slice(0, 10)}.xlsx`;
     XLSX.writeFile(wb, fileName);
   },
 
@@ -821,7 +821,7 @@ const ExportEngine = {
     // 5. Build Item-Wise Sales Summary Rows
     const itemSummaryRows = this.buildItemWiseSalesRows(bills, totalSales);
 
-    // 6. Build Grouped Sales Register Rows (VFPCL Format)
+    // 6. Build Grouped Sales Register Rows (FPO Format)
     const groupedSalesRows = this.buildGroupedSalesRegisterRows(bills);
 
     const wb = XLSX.utils.book_new();
@@ -847,7 +847,7 @@ const ExportEngine = {
     XLSX.utils.book_append_sheet(wb, wsExpenses, 'Expenses');
 
     const cleanMonth = (monthStr || new Date().toISOString().slice(0, 7));
-    const fileName = `Siraazhi_Monthly_Income_Expense_${cleanMonth}.xlsx`;
+    const fileName = `Farm2Bill_Monthly_Income_Expense_${cleanMonth}.xlsx`;
     XLSX.writeFile(wb, fileName);
   },
 
@@ -896,7 +896,7 @@ const ExportEngine = {
     }
 
     const cleanLabel = (periodLabel || 'Summary').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const fileName = `Siraazhi_Product_Sales_${cleanLabel}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const fileName = `Farm2Bill_Product_Sales_${cleanLabel}_${new Date().toISOString().slice(0, 10)}.xlsx`;
     XLSX.writeFile(wb, fileName);
   },
 
@@ -916,7 +916,7 @@ const ExportEngine = {
 
     const s = settings || {};
     const cust = ledger.customer || {};
-    const company = s.companyName || 'VANUR FARMER PRODUCER COMPANY LIMITED';
+    const company = s.companyName || 'FARMER PRODUCER COMPANY';
     const compAddr = (s.address || '') + (s.gstin ? ` • GSTIN: ${s.gstin}` : '');
     const periodStr = (ledger.fromDate || 'Start') + ' to ' + (ledger.toDate || 'Present');
 

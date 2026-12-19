@@ -136,7 +136,7 @@
         <div id="qrcodeDisplay" style="margin:20px auto; display:inline-block; padding:10px; background:#fff; border-radius:8px;"></div>
         <div id="networkUrlsContainer" style="margin-top:10px; font-weight:bold; font-size:16px;"></div>
         <p class="muted-text" style="margin-top:15px; font-size:12px;">
-          Tip on mobile: Tap browser menu & select <b>"Add to Home Screen"</b> to install Siraazhi POS as an offline app!
+          Tip on mobile: Tap browser menu & select <b>"Add to Home Screen"</b> to install Farm2Bill as an offline app!
         </p>
       </div>
       <div class="modal-footer">
@@ -289,7 +289,7 @@
 
           <div>
             <label style="font-size:12px; font-weight:600; color:#475569;">Address / Street & Village</label>
-            <input type="text" id="ceAddress" placeholder="e.g. No. 45, Main Road, Vanur, Villupuram" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; box-sizing:border-box;">
+            <input type="text" id="ceAddress" placeholder="e.g. No. 45, Main Road, District" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; box-sizing:border-box;">
           </div>
         </div>
         <div class="modal-footer" style="padding:12px 16px; display:flex; justify-content:flex-end; gap:8px;">
@@ -697,6 +697,84 @@
       <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; padding:12px 20px; border-top:1px solid #e2e8f0;">
         <button type="button" class="btn btn-outline" onclick="resolveAppConfirm(false)">Cancel</button>
         <button type="button" class="btn btn-primary" id="appConfirmOkBtn" onclick="resolveAppConfirm(true)">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Run FPO Onboarding Wizard Modal -->
+  <div class="modal-overlay" id="fpoOnboardingModal" style="z-index:2100;">
+    <div class="modal-card" style="max-width:620px; max-height:92vh; overflow-y:auto;">
+      <div class="modal-header" style="background:linear-gradient(135deg,#15803d,#166534); color:#fff; border-radius:10px 10px 0 0;">
+        <h3 style="margin:0; color:#fff;">🌾 FPO First-Time Setup Wizard</h3>
+        <button type="button" class="close-btn" id="btnCloseOnboarding" onclick="closeOnboardingWizard()" style="color:#fff;">✕</button>
+      </div>
+      <div class="modal-body" style="padding:18px 20px;">
+        <p style="margin:0 0 12px 0; font-size:13px; color:#475569;">
+          Configure your Farmer Producer Company details once. These appear automatically on all printed bills, A4 invoices, and UPI QR codes.
+        </p>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-group" style="grid-column:span 2; margin-bottom:0;">
+            <label>FPO Legal Company Name *</label>
+            <input type="text" id="obCompanyName" placeholder="e.g. Cauvery Delta Farmer Producer Company Ltd">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Store / Brand Name</label>
+            <input type="text" id="obBrandEn" placeholder="e.g. Cauvery Fresh">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Invoice Bill Prefix *</label>
+            <input type="text" id="obBillPrefix" placeholder="e.g. CFPC">
+          </div>
+          <div class="form-group" style="grid-column:span 2; margin-bottom:0;">
+            <label>Shop Address</label>
+            <input type="text" id="obAddress" placeholder="Village, Taluk, District, Tamil Nadu">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Phone Number</label>
+            <input type="text" id="obPhone" placeholder="e.g. 9000000000">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>GSTIN (Optional)</label>
+            <input type="text" id="obGstin" placeholder="e.g. 33AABCC1234D1Z5">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>FSSAI Lic. No (Optional)</label>
+            <input type="text" id="obFssai" placeholder="14-digit FSSAI number">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>UPI ID for Bill Payment QR (Optional)</label>
+            <input type="text" id="obUpiId" placeholder="e.g. fponame@okaxis">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>New Master Admin PIN * (min 4 digits)</label>
+            <input type="password" id="obMasterPin" placeholder="Change default 1234">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Primary Store Logo (Optional)</label>
+            <input type="file" id="obLogoInput" accept="image/*" style="font-size:12px;">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; padding:12px 20px; border-top:1px solid #e2e8f0;">
+        <button type="button" class="btn btn-outline" onclick="closeOnboardingWizard()">Skip for Now</button>
+        <button type="button" class="btn btn-primary" onclick="saveOnboardingWizard()" style="background:#15803d; border-color:#15803d;">✅ Save &amp; Start Billing</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Game-Style Walkthrough Tutorial Overlay -->
+  <div id="tutorialOverlay" class="tutorial-overlay" style="display:none;">
+    <div id="tutorialSpotlight" class="tutorial-spotlight"></div>
+    <div id="tutorialCard" class="tutorial-card">
+      <div class="tutorial-card-head">
+        <span id="tutorialStepBadge" class="tutorial-step-badge">Step 1 of 8</span>
+        <button type="button" class="tutorial-skip-btn" onclick="endAppTutorial(true)">Skip ✕</button>
+      </div>
+      <h3 id="tutorialTitle" class="tutorial-title">Welcome to Farm2Bill</h3>
+      <p id="tutorialDesc" class="tutorial-desc"></p>
+      <div class="tutorial-card-foot">
+        <button type="button" class="btn btn-outline" id="btnTutPrev" onclick="prevTutorialStep()" style="padding:6px 12px; font-size:12px;">← Back</button>
+        <button type="button" class="btn btn-primary" id="btnTutNext" onclick="nextTutorialStep()" style="padding:6px 14px; font-size:12px; background:#15803d; border-color:#15803d;">Next →</button>
       </div>
     </div>
   </div>

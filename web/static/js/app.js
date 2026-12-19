@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Siraazhi Pro POS — Main Application Controller
+   Farm2Bill — Main Application Controller
    
    WHAT IT IS:
      The primary Single Page Application (SPA) controller running inside the browser.
@@ -124,7 +124,7 @@ let CART = BILL_TABS[0].cart;
  */
 async function api(method, endpoint, body) {
   const headers = { 'Content-Type': 'application/json' };
-  const adminToken = localStorage.getItem('siraazhi_admin_token');
+  const adminToken = localStorage.getItem('farm2bill_admin_token');
   if (adminToken) {
     headers['X-Admin-Token'] = adminToken;
   }
@@ -189,15 +189,15 @@ async function initApp() {
   let activePage = 'dash';
   if (isSessionReload) {
     try {
-      activePage = sessionStorage.getItem('siraazhi_session_tab') || (window.location.hash || '').replace(/^#/, '').trim() || 'dash';
+      activePage = sessionStorage.getItem('farm2bill_session_tab') || (window.location.hash || '').replace(/^#/, '').trim() || 'dash';
     } catch (_) {
       activePage = (window.location.hash || '').replace(/^#/, '').trim() || 'dash';
     }
   } else {
     // Fresh launch / new session: clear temporary storage and URL hash
     try {
-      sessionStorage.removeItem('siraazhi_session_tab');
-      localStorage.removeItem('siraazhi_active_tab');
+      sessionStorage.removeItem('farm2bill_session_tab');
+      localStorage.removeItem('farm2bill_active_tab');
       if (window.location.hash) {
         history.replaceState(null, '', window.location.pathname + window.location.search);
       }
@@ -248,6 +248,11 @@ async function initApp() {
       loadBills();
       loadGSTR1Report();
       populateSettingsForm();
+      if (SETTINGS && !SETTINGS.onboardingCompleted) {
+        setTimeout(() => openOnboardingWizard(false), 300);
+      } else if (!localStorage.getItem('farm2bill_tutorial_done')) {
+        setTimeout(() => startAppTutorial(), 450);
+      }
     }
 
     // Switch directly to the restored active page
@@ -275,7 +280,7 @@ function determineRoleMode() {
                       window.location.hostname === '127.0.0.1' || 
                       window.location.protocol === 'file:';
   
-  const savedToken = localStorage.getItem('siraazhi_admin_token');
+  const savedToken = localStorage.getItem('farm2bill_admin_token');
 
   // Master mode if running locally on host PC or valid unlock token verified by server
   if (isLocalHost || (savedToken && SETTINGS && SETTINGS.masterPin && savedToken === SETTINGS.masterPin)) {
@@ -283,7 +288,7 @@ function determineRoleMode() {
   } else {
     // If token was present but server didn't authenticate it, clean up stale token
     if (savedToken && (!SETTINGS || !SETTINGS.masterPin)) {
-      localStorage.removeItem('siraazhi_admin_token');
+      localStorage.removeItem('farm2bill_admin_token');
     }
     enableClientStaffMode();
   }
@@ -375,7 +380,7 @@ async function promptMasterPin() {
   try {
     const res = await api('POST', '/api/auth/verify', { pin: entered });
     if (res && res.ok) {
-      localStorage.setItem('siraazhi_admin_token', entered);
+      localStorage.setItem('farm2bill_admin_token', entered);
       alert('✅ Master Access Granted.');
       location.reload();
     }
@@ -422,7 +427,7 @@ function switchTab(tabId) {
     }
   }
   try {
-    sessionStorage.setItem('siraazhi_session_tab', cleanTab);
+    sessionStorage.setItem('farm2bill_session_tab', cleanTab);
   } catch (_) {}
 
   // Trigger data refreshes on tab activation
@@ -1385,7 +1390,7 @@ function setupKeyboardShortcuts() {
       e.preventDefault();
       const currentTab = (window.location.hash || '').replace(/^#/, '').trim() || 'dash';
       try {
-        sessionStorage.setItem('siraazhi_session_tab', currentTab);
+        sessionStorage.setItem('farm2bill_session_tab', currentTab);
       } catch (_) {}
       window.location.reload();
       return;
@@ -1422,7 +1427,7 @@ function setupKeyboardShortcuts() {
     const currentTab = (window.location.hash || '').replace(/^#/, '').trim();
     if (currentTab) {
       try {
-        sessionStorage.setItem('siraazhi_session_tab', currentTab);
+        sessionStorage.setItem('farm2bill_session_tab', currentTab);
       } catch (_) {}
     }
   });
@@ -3044,7 +3049,7 @@ async function submitProductionBatch() {
   try {
     await api('POST', '/api/inventory/production', {
       date: $('prodBatchDate').value || new Date().toISOString().slice(0, 10),
-      note: $('prodBatchNote').value || 'Marachekku Woodpress Crushing Batch',
+      note: $('prodBatchNote').value || 'Processing Woodpress Crushing Batch',
       items
     });
     alert('✅ Finished oil stock credited successfully.');
@@ -4081,12 +4086,12 @@ function applySettingsToUI() {
   const brandTamil = document.querySelector('.brand-tamil');
   if (brandTamil && SETTINGS.brandEn) {
     const isTaMoji = !SETTINGS.brandTa || SETTINGS.brandTa.includes('?') || SETTINGS.brandTa.includes('à®') || SETTINGS.brandTa.includes('à¯') || /[\u0080-\u00ff]/.test(SETTINGS.brandTa);
-    const ta = isTaMoji ? 'சீராழி' : SETTINGS.brandTa;
-    brandTamil.innerHTML = `${ta} <span class="brand-en">${SETTINGS.brandEn}</span>`;
+    const ta = isTaMoji ? '' : SETTINGS.brandTa.trim();
+    brandTamil.innerHTML = ta ? `${ta} <span class="brand-en">${SETTINGS.brandEn}</span>` : `<span class="brand-en">${SETTINGS.brandEn}</span>`;
   }
   const brandSub = document.querySelector('.brand-sub');
   if (brandSub && SETTINGS.companyName) {
-    brandSub.textContent = `${SETTINGS.companyName} • ${SETTINGS.tagline || 'Pure Traditional chekku Oils'}`;
+    brandSub.textContent = SETTINGS.tagline ? `${SETTINGS.companyName} • ${SETTINGS.tagline}` : SETTINGS.companyName;
   }
   const hdrLogo = $('headerBrandLogo');
   if (hdrLogo && SETTINGS && SETTINGS.logoPrimary) {
@@ -4095,10 +4100,10 @@ function applySettingsToUI() {
 }
 
 function sanitizeTamilBrand(val) {
-  if (!val || typeof val !== 'string') return 'சீராழி';
+  if (!val || typeof val !== 'string') return '';
   const trimmed = val.trim();
   if (!trimmed || trimmed.includes('?') || trimmed.includes('à®') || trimmed.includes('à¯') || /[\u0080-\u00ff]/.test(trimmed)) {
-    return 'சீராழி';
+    return '';
   }
   return trimmed;
 }
@@ -4122,7 +4127,8 @@ function populateSettingsForm() {
   $('setPhone').value = s.phone || '';
   $('setFssai').value = s.fssai || '';
   $('setGstin').value = s.gstin || '';
-  $('setPrefix').value = s.billPrefix || 'VFPC';
+  if ($('setEmail')) $('setEmail').value = s.email || '';
+  $('setPrefix').value = s.billPrefix || 'FPO';
   $('setFY').value = s.financialYear || '2026-27';
   $('setFooterEn').value = s.footerNoteEn || '';
   $('setFooterTa').value = sanitizeTamilFooter(s.footerNoteTa);
@@ -4131,7 +4137,7 @@ function populateSettingsForm() {
   if ($('setBankAcc')) $('setBankAcc').value = s.bankAccountNo || '';
   if ($('setBankIfsc')) $('setBankIfsc').value = s.bankIfsc || '';
   if ($('setBankBranch')) $('setBankBranch').value = s.bankBranch || '';
-  if ($('setUpiId')) $('setUpiId').value = s.upiId || 'vanurfpcl@fbl';
+  if ($('setUpiId')) $('setUpiId').value = s.upiId || '';
   if ($('setSecondaryBackupDir')) $('setSecondaryBackupDir').value = s.secondaryBackupDir || '';
   $('setDefaultGSTMode').value = (s.gstDefaultOn === true) ? 'true' : 'false';
   if ($('setMasterPin')) $('setMasterPin').value = s.masterPin || '1234';
@@ -4170,9 +4176,17 @@ function populateSettingsForm() {
   if ($('setSecPrinterIP')) $('setSecPrinterIP').value = (s.secPrinterInterface === 'network' ? s.secPrinterTarget : '') || '';
 
   // Store Branding Logos
-  const primaryLogo = (s && s.logoPrimary) || '/assets/vfpcl-logo.jpg';
+  const primaryLogo = (s && s.logoPrimary) || '';
   const secondaryLogo = (s && s.logoSecondary) || '';
-  if ($('previewLogoPrimary')) $('previewLogoPrimary').src = primaryLogo;
+  if ($('previewLogoPrimary')) {
+    if (primaryLogo) {
+      $('previewLogoPrimary').src = primaryLogo;
+      $('previewLogoPrimary').style.display = 'block';
+    } else {
+      $('previewLogoPrimary').src = '/assets/logo.png';
+      $('previewLogoPrimary').style.display = 'block';
+    }
+  }
   if ($('previewLogoSecondary')) {
     if (secondaryLogo) {
       $('previewLogoSecondary').src = secondaryLogo;
@@ -4182,9 +4196,21 @@ function populateSettingsForm() {
       $('previewLogoSecondary').style.display = 'none';
     }
   }
+  const authSign = (s && s.authorisedSign) || '';
+  if ($('previewAuthSign')) {
+    if (authSign) {
+      $('previewAuthSign').src = authSign;
+      $('previewAuthSign').style.display = 'block';
+    } else {
+      $('previewAuthSign').src = '';
+      $('previewAuthSign').style.display = 'none';
+    }
+  }
 
   togglePrinterInterfaceUI();
   toggleSecPrinterUI();
+  if ($('setShowBankDetails')) $('setShowBankDetails').checked = (s.showBankDetails !== false);
+  if ($('setShowUpiQr')) $('setShowUpiQr').checked = (s.showUpiQr !== false);
   loadAutoStartupStatus();
 }
 
@@ -4313,6 +4339,13 @@ async function handleLogoUpload(input, type) {
       }
       SETTINGS.logoSecondary = dataUrl;
       showToast('✅ Secondary logo resized & ready! Click Save Business Profile to apply.', 'success', 3000);
+    } else if (type === 'sign') {
+      if ($('previewAuthSign')) {
+        $('previewAuthSign').src = dataUrl;
+        $('previewAuthSign').style.display = 'block';
+      }
+      SETTINGS.authorisedSign = dataUrl;
+      showToast('✅ Authorised signature ready! Click Save Business Profile to apply.', 'success', 3000);
     }
   } catch (err) {
     showToast('❌ Could not process logo image: ' + err.message, 'danger', 3500);
@@ -4321,12 +4354,12 @@ async function handleLogoUpload(input, type) {
 
 function resetLogo(type) {
   if (type === 'primary') {
-    SETTINGS.logoPrimary = '/assets/vfpcl-logo.jpg';
+    SETTINGS.logoPrimary = '';
     if ($('previewLogoPrimary')) {
-      $('previewLogoPrimary').src = '/assets/vfpcl-logo.jpg';
+      $('previewLogoPrimary').src = '/assets/logo.png';
       $('previewLogoPrimary').style.display = 'block';
     }
-    showToast('Primary logo reset to default. Click Save to apply.', 'info', 3000);
+    showToast('Primary logo cleared. Click Save to apply.', 'info', 3000);
   } else if (type === 'secondary') {
     SETTINGS.logoSecondary = '';
     if ($('previewLogoSecondary')) {
@@ -4334,6 +4367,13 @@ function resetLogo(type) {
       $('previewLogoSecondary').style.display = 'none';
     }
     showToast('Secondary brand logo removed (Single Logo mode). Click Save to apply.', 'info', 3000);
+  } else if (type === 'sign') {
+    SETTINGS.authorisedSign = '';
+    if ($('previewAuthSign')) {
+      $('previewAuthSign').src = '';
+      $('previewAuthSign').style.display = 'none';
+    }
+    showToast('Authorised signature removed. Click Save to apply.', 'info', 3000);
   }
 }
 
@@ -4365,18 +4405,22 @@ async function saveSettingsForm() {
     phone: $('setPhone').value.trim(),
     fssai: $('setFssai').value.trim(),
     gstin: $('setGstin').value.trim(),
+    email: $('setEmail') ? $('setEmail').value.trim() : (SETTINGS.email || ''),
     billPrefix: $('setPrefix').value.trim(),
     financialYear: $('setFY').value.trim(),
     footerNoteEn: $('setFooterEn').value.trim(),
     footerNoteTa: sanitizeTamilFooter($('setFooterTa').value),
-    logoPrimary: (SETTINGS && SETTINGS.logoPrimary) || '/assets/vfpcl-logo.jpg',
+    logoPrimary: (SETTINGS && SETTINGS.logoPrimary) || '',
     logoSecondary: (SETTINGS && SETTINGS.logoSecondary) || '',
+    authorisedSign: (SETTINGS && SETTINGS.authorisedSign) || '',
     bankHolderName: $('setBankHolder') ? $('setBankHolder').value.trim() : (SETTINGS.bankHolderName || ''),
     bankName: $('setBankName') ? $('setBankName').value.trim() : (SETTINGS.bankName || ''),
     bankAccountNo: $('setBankAcc') ? $('setBankAcc').value.trim() : (SETTINGS.bankAccountNo || ''),
     bankIfsc: $('setBankIfsc') ? $('setBankIfsc').value.trim().toUpperCase() : (SETTINGS.bankIfsc || ''),
     bankBranch: $('setBankBranch') ? $('setBankBranch').value.trim() : (SETTINGS.bankBranch || ''),
-    upiId: $('setUpiId') ? $('setUpiId').value.trim() : (SETTINGS.upiId || 'vanurfpcl@fbl'),
+    upiId: $('setUpiId') ? $('setUpiId').value.trim() : (SETTINGS.upiId || ''),
+    showBankDetails: $('setShowBankDetails') ? $('setShowBankDetails').checked : (SETTINGS.showBankDetails !== false),
+    showUpiQr: $('setShowUpiQr') ? $('setShowUpiQr').checked : (SETTINGS.showUpiQr !== false),
     secondaryBackupDir: $('setSecondaryBackupDir') ? $('setSecondaryBackupDir').value.trim() : (SETTINGS.secondaryBackupDir || ''),
     defaultPrinter: $('setPaperSize') ? $('setPaperSize').value : (SETTINGS.paperSize || 'a4'),
     gstDefaultOn: $('setDefaultGSTMode').value === 'true',
@@ -4407,7 +4451,7 @@ async function saveSettingsForm() {
   try {
     SETTINGS = await api('PUT', '/api/settings', payload);
     if (IS_MASTER_MODE && SETTINGS.masterPin) {
-      localStorage.setItem('siraazhi_admin_token', SETTINGS.masterPin);
+      localStorage.setItem('farm2bill_admin_token', SETTINGS.masterPin);
     }
     applySettingsToUI();
     recalcCart();
@@ -4773,7 +4817,7 @@ async function checkMasterPrintQueue() {
       badge.style.display = count > 0 ? 'inline-block' : 'none';
     }
 
-    const autoPrint = localStorage.getItem('siraazhi_autoprint') !== 'false';
+    const autoPrint = localStorage.getItem('farm2bill_autoprint') !== 'false';
     if (autoPrint && res.jobs && res.jobs.length > 0) {
       for (const job of res.jobs) {
         if (job.status === 'pending' && job.bill) {
@@ -4807,7 +4851,7 @@ async function showPrintQueueModal() {
   $('printQueueModal').classList.add('active');
   const autoPrintToggle = $('autoPrintToggle');
   if (autoPrintToggle) {
-    autoPrintToggle.checked = localStorage.getItem('siraazhi_autoprint') !== 'false';
+    autoPrintToggle.checked = localStorage.getItem('farm2bill_autoprint') !== 'false';
   }
   loadPrintQueueModalData();
 }
@@ -4817,7 +4861,7 @@ function closePrintQueueModal() {
 }
 
 function toggleAutoPrintRemote(checked) {
-  localStorage.setItem('siraazhi_autoprint', checked ? 'true' : 'false');
+  localStorage.setItem('farm2bill_autoprint', checked ? 'true' : 'false');
   showToast(checked ? '⚡ Auto-print enabled for incoming mobile bills' : '⏸ Auto-print paused. Bills will wait in queue.');
 }
 
@@ -4927,6 +4971,42 @@ async function restoreBackupFile(input) {
   }
 }
 
+async function restoreDbBackupFile(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  const ok = await showAppConfirm(
+    'Restore .db Backup',
+    `Restore full SQLite database from "${file.name}"?\n\nA safety snapshot of your current database will be saved automatically before restoring.`,
+    'Yes, Restore Database'
+  );
+  if (!ok) {
+    input.value = '';
+    return;
+  }
+  try {
+    const formData = new FormData();
+    formData.append('file', file);
+    const headers = {};
+    const adminToken = localStorage.getItem('farm2bill_admin_token');
+    if (adminToken) headers['X-Admin-Token'] = adminToken;
+    const resp = await fetch('/api/restore-db', {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+    const res = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(res.error || 'Failed to restore .db backup');
+    }
+    showToast('✅ Database (.db) restored! Reloading...', 'success', 2500);
+    setTimeout(() => location.reload(), 800);
+  } catch (err) {
+    showToast('❌ .db Restore failed: ' + err.message, 'error', 5000);
+  } finally {
+    input.value = '';
+  }
+}
+
 // Bootstrap on DOM Load
 window.addEventListener('DOMContentLoaded', initApp);
 
@@ -4998,4 +5078,288 @@ function resolveAppConfirm(result) {
     _appConfirmResolver = null;
     fn(!!result);
   }
+}
+
+// --------------------------------------------------------------------------
+// Multi-FPO Onboarding Wizard, Bulk CSV Import & System Diagnostics
+// --------------------------------------------------------------------------
+function openOnboardingWizard(isManual) {
+  const modal = $('fpoOnboardingModal');
+  if (!modal) return;
+  const s = SETTINGS || {};
+  if ($('obCompanyName')) $('obCompanyName').value = (s.companyName && s.companyName !== 'Farmer Producer Company') ? s.companyName : '';
+  if ($('obBrandEn')) $('obBrandEn').value = (s.brandEn && s.brandEn !== 'FPO Store') ? s.brandEn : '';
+  if ($('obBillPrefix')) $('obBillPrefix').value = s.billPrefix || 'FPO';
+  if ($('obAddress')) $('obAddress').value = s.address || '';
+  if ($('obPhone')) $('obPhone').value = s.phone || '';
+  if ($('obGstin')) $('obGstin').value = s.gstin || '';
+  if ($('obFssai')) $('obFssai').value = s.fssai || '';
+  if ($('obUpiId')) $('obUpiId').value = s.upiId || '';
+  if ($('obMasterPin')) $('obMasterPin').value = '';
+  modal.classList.add('active');
+}
+
+function closeOnboardingWizard() {
+  const modal = $('fpoOnboardingModal');
+  if (modal) modal.classList.remove('active');
+}
+
+async function saveOnboardingWizard() {
+  const companyName = ($('obCompanyName')?.value || '').trim();
+  const billPrefix = ($('obBillPrefix')?.value || '').trim().toUpperCase();
+  const newPin = ($('obMasterPin')?.value || '').trim();
+
+  if (!companyName) {
+    showToast('Please enter your FPO Legal Company Name.', 'error');
+    $('obCompanyName')?.focus();
+    return;
+  }
+  if (!billPrefix) {
+    showToast('Please enter an Invoice Bill Prefix (e.g. CFPC).', 'error');
+    $('obBillPrefix')?.focus();
+    return;
+  }
+  if (newPin && newPin.length < 4) {
+    showToast('Master Admin PIN must be at least 4 characters.', 'error');
+    $('obMasterPin')?.focus();
+    return;
+  }
+
+  const updated = Object.assign({}, SETTINGS || {}, {
+    companyName,
+    brandEn: ($('obBrandEn')?.value || '').trim() || companyName,
+    billPrefix,
+    address: ($('obAddress')?.value || '').trim(),
+    phone: ($('obPhone')?.value || '').trim(),
+    gstin: ($('obGstin')?.value || '').trim().toUpperCase(),
+    fssai: ($('obFssai')?.value || '').trim(),
+    upiId: ($('obUpiId')?.value || '').trim(),
+    onboardingCompleted: true,
+  });
+  if (newPin) {
+    updated.masterPin = newPin;
+  }
+
+  const logoInput = $('obLogoInput');
+  if (logoInput && logoInput.files && logoInput.files[0]) {
+    try {
+      updated.logoPrimary = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(logoInput.files[0]);
+      });
+    } catch (_) {}
+  }
+
+  try {
+    SETTINGS = await api('POST', '/api/settings', updated);
+    applySettingsToUI();
+    populateSettingsForm();
+    closeOnboardingWizard();
+    showToast('✅ FPO setup saved! Ready for billing.', 'success');
+    if (!localStorage.getItem('farm2bill_tutorial_done')) {
+      setTimeout(() => startAppTutorial(), 450);
+    }
+  } catch (err) {
+    showToast('Failed to save FPO setup: ' + err.message, 'error');
+  }
+}
+
+function downloadProductCSVTemplate() {
+  const csv = [
+    'NameEn,NameTa,Category,Variant,HSN,Barcode,GSTPct,Price,MRP,Stock,LowAlert,Unit',
+    'Cold Pressed Coconut Oil 1L,தேங்காய் எண்ணெய் 1லி,Oils,1 Litre,1513,8901513010001,5,270,280,50,10,Bottle',
+    'Organic Millet Flour 500g,சிறுதானிய மாவு 500கி,Grains,500 g,1102,,0,65,70,40,10,Pack'
+  ].join('\n');
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'fpo_products_template.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function importProductsCSV(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  try {
+    const csvText = await file.text();
+    const res = await api('POST', '/api/products/import', { csv: csvText });
+    PRODUCTS = await api('GET', '/api/products');
+    await loadCategories();
+    renderProductsGrid();
+    if (typeof loadInventoryTable === 'function') loadInventoryTable();
+    showToast(`✅ Imported ${res.imported || 0} products (${res.skipped || 0} skipped).`, 'success');
+  } catch (err) {
+    showToast('CSV Import failed: ' + err.message, 'error');
+  } finally {
+    input.value = '';
+  }
+}
+
+async function loadSystemDiagnostics() {
+  const box = $('systemDiagnosticsBox');
+  if (!box) return;
+  box.innerHTML = 'Running diagnostics...';
+  try {
+    const d = await api('GET', '/api/diagnostics');
+    const badge = (ok, labelOk, labelFail) => ok
+      ? `<span style="color:#15803d; font-weight:700;">✅ ${labelOk}</span>`
+      : `<span style="color:#dc2626; font-weight:700;">❌ ${labelFail}</span>`;
+    const secLine = d.secondaryBackupDir
+      ? badge(d.secondaryBackupWritable, `Writable (${d.secondaryBackupDir})`, `Not Writable (${d.secondaryBackupDir})`)
+      : '<span style="color:#64748b;">Not configured</span>';
+    const pinLine = d.usingDefaultPin
+      ? '<span style="color:#d97706; font-weight:700;">⚠ Still using default PIN (1234) — change in Settings</span>'
+      : '<span style="color:#15803d; font-weight:700;">✅ Custom PIN active</span>';
+    box.innerHTML = `
+      <div><b>Database:</b> ${badge(d.dbWritable, 'Read/Write OK', d.dbError || 'Error')} — <code>${d.dbPath || '-'}</code></div>
+      <div><b>Records:</b> ${d.productsCount ?? 0} Products | ${d.billsCount ?? 0} Bills | ${d.customersCount ?? 0} Customers</div>
+      <div><b>Daily Backups:</b> ${d.backupCount ?? 0} snapshots (Last: ${d.lastBackup || 'None yet'})</div>
+      <div><b>External Backup:</b> ${secLine}</div>
+      <div><b>Printers Detected:</b> ${d.printersCount ?? 0} (Default: ${d.defaultPrinter || 'None'})</div>
+      <div><b>Admin Security:</b> ${pinLine}</div>
+    `;
+  } catch (err) {
+    box.innerHTML = `<span style="color:#dc2626;">Diagnostics failed: ${err.message}</span>`;
+  }
+}
+
+// --------------------------------------------------------------------------
+// Interactive Game-Style Walkthrough Tutorial
+// --------------------------------------------------------------------------
+const TUTORIAL_STEPS = [
+  {
+    selector: '.brand-cluster',
+    tab: 'dash',
+    title: '🌾 Welcome to Farm2Bill!',
+    desc: 'Your offline-first billing, GST, and inventory suite for Farmer Producer Companies. Let us take a quick 30-second tour!'
+  },
+  {
+    selector: 'button[data-tab="dash"]',
+    tab: 'dash',
+    title: '📊 Executive Dashboard',
+    desc: 'Track today’s sales, monthly revenue, low-stock alerts, and profit summary at a glance.'
+  },
+  {
+    selector: 'button[data-tab="pos"]',
+    tab: 'pos',
+    title: '🧾 Fast POS Billing (Press F2)',
+    desc: 'Click products or scan barcodes, switch between multiple customer carts, and print 80mm thermal receipts or A4 GST invoices in one click.'
+  },
+  {
+    selector: 'button[data-tab="inventory"]',
+    tab: 'inventory',
+    title: '🛢 Stock & Bulk CSV Import',
+    desc: 'Add products one by one or click "Import CSV" to upload your entire FPO catalog in seconds.'
+  },
+  {
+    selector: 'button[data-tab="customers"]',
+    tab: 'customers',
+    title: '👥 Customers & Credit Ledger',
+    desc: 'Auto-saved by phone number. View purchase history, B2B GSTIN, and track credit balances or advances.'
+  },
+  {
+    selector: 'button[data-tab="bills"]',
+    tab: 'bills',
+    title: '📑 Sales, Returns & GST Reports',
+    desc: 'Reprint 80mm/A4 bills, issue product returns, and export Excel / GSTR-1 CA reports anytime.'
+  },
+  {
+    selector: 'button[data-tab="settings"]',
+    tab: 'settings',
+    title: '⚙ Settings, Printers & Backups',
+    desc: 'Upload your FPO logos, set Bank/UPI QR options, configure direct printers, and restore .json or .db backups.'
+  },
+  {
+    selector: '#btnStartTutorial',
+    tab: 'dash',
+    title: '🎓 You Are All Set!',
+    desc: 'Click this Tutorial button anytime in the top bar to replay this walkthrough for new staff members.'
+  }
+];
+
+let _tutStepIdx = 0;
+
+function startAppTutorial() {
+  const overlay = $('tutorialOverlay');
+  if (!overlay) return;
+  _tutStepIdx = 0;
+  overlay.style.display = 'block';
+  renderTutorialStep();
+}
+
+function nextTutorialStep() {
+  if (_tutStepIdx >= TUTORIAL_STEPS.length - 1) {
+    endAppTutorial(true);
+    return;
+  }
+  _tutStepIdx++;
+  renderTutorialStep();
+}
+
+function prevTutorialStep() {
+  if (_tutStepIdx > 0) {
+    _tutStepIdx--;
+    renderTutorialStep();
+  }
+}
+
+function endAppTutorial(markDone) {
+  const overlay = $('tutorialOverlay');
+  if (overlay) overlay.style.display = 'none';
+  if (markDone) {
+    try { localStorage.setItem('farm2bill_tutorial_done', '1'); } catch (_) {}
+  }
+}
+
+function renderTutorialStep() {
+  const step = TUTORIAL_STEPS[_tutStepIdx];
+  if (!step) return;
+  if (step.tab && typeof switchTab === 'function') {
+    switchTab(step.tab);
+  }
+
+  $('tutorialStepBadge').textContent = `Step ${_tutStepIdx + 1} of ${TUTORIAL_STEPS.length}`;
+  $('tutorialTitle').textContent = step.title;
+  $('tutorialDesc').textContent = step.desc;
+  $('btnTutPrev').style.visibility = _tutStepIdx === 0 ? 'hidden' : 'visible';
+  $('btnTutNext').textContent = _tutStepIdx === TUTORIAL_STEPS.length - 1 ? '✅ Finish!' : 'Next →';
+
+  setTimeout(() => {
+    const target = document.querySelector(step.selector);
+    const spot = $('tutorialSpotlight');
+    const card = $('tutorialCard');
+    if (!spot || !card) return;
+
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      const rect = target.getBoundingClientRect();
+      const pad = 6;
+      spot.style.display = 'block';
+      spot.style.top = Math.max(4, rect.top - pad) + 'px';
+      spot.style.left = Math.max(4, rect.left - pad) + 'px';
+      spot.style.width = (rect.width + pad * 2) + 'px';
+      spot.style.height = (rect.height + pad * 2) + 'px';
+
+      const cardW = 340;
+      const cardH = card.offsetHeight || 190;
+      let top = rect.bottom + 14;
+      if (top + cardH > window.innerHeight - 12) {
+        top = Math.max(12, rect.top - cardH - 14);
+      }
+      let left = rect.left;
+      if (left + cardW > window.innerWidth - 12) {
+        left = Math.max(12, window.innerWidth - cardW - 12);
+      }
+      card.style.top = top + 'px';
+      card.style.left = left + 'px';
+    } else {
+      spot.style.display = 'none';
+      card.style.top = '50%';
+      card.style.left = '50%';
+    }
+  }, 60);
 }

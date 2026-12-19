@@ -2,7 +2,7 @@
    Package db — SQLite Database Engine & Data Access Object (DAO)
 
    WHAT IT IS:
-     The persistent data layer of Siraazhi Pro POS:
+     The persistent data layer of Farm2Bill:
      - Embedded SQLite engine running via pure Go (modernc.org/sqlite).
      - Requires ZERO external database servers, zero CGO, and zero runtime DLLs.
      - Automatically creates tables, indexes, and initial catalog defaults on first launch.
@@ -39,10 +39,16 @@
 package db
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -60,7 +66,12 @@ func roundMoney(val float64) float64 {
 }
 
 func getBillItemsLocked(billID string) []BillItem {
-	rows, err := DB.Query("SELECT product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion FROM bill_items WHERE bill_id = ?", billID)
+	rows, err := DB.Query(`SELECT bi.product_id, bi.name_en, bi.name_ta, bi.hsn, bi.barcode, bi.qty, bi.price,
+		CASE WHEN COALESCE(bi.mrp, 0) > 0 THEN bi.mrp WHEN COALESCE(p.mrp, 0) > 0 THEN p.mrp ELSE bi.price END,
+		bi.gst_pct, bi.amount, bi.gst_portion
+		FROM bill_items bi
+		LEFT JOIN products p ON bi.product_id = p.id
+		WHERE bi.bill_id = ?`, billID)
 	if err != nil {
 		return []BillItem{}
 	}
@@ -68,7 +79,7 @@ func getBillItemsLocked(billID string) []BillItem {
 	var items []BillItem
 	for rows.Next() {
 		var it BillItem
-		if err := rows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
+		if err := rows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.MRP, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
 			items = append(items, it)
 		}
 	}
@@ -208,6 +219,7 @@ func createTables() error {
 		barcode TEXT,
 		qty REAL NOT NULL,
 		price REAL NOT NULL,
+		mrp REAL DEFAULT 0,
 		gst_pct REAL NOT NULL,
 		amount REAL NOT NULL,
 		gst_portion REAL DEFAULT 0,
@@ -311,6 +323,7 @@ func createTables() error {
 		hsn TEXT,
 		qty REAL NOT NULL,
 		price REAL NOT NULL,
+		mrp REAL DEFAULT 0,
 		gst_pct REAL NOT NULL,
 		amount REAL NOT NULL,
 		condition TEXT DEFAULT 'restock',
@@ -340,6 +353,7 @@ func createTables() error {
 	}
 	_, _ = DB.Exec("ALTER TABLE bills ADD COLUMN cash_paid REAL DEFAULT 0")
 	_, _ = DB.Exec("ALTER TABLE bills ADD COLUMN upi_paid REAL DEFAULT 0")
+	_, _ = DB.Exec("ALTER TABLE bill_items ADD COLUMN mrp REAL DEFAULT 0")
 	return nil
 }
 
@@ -352,24 +366,27 @@ func seedDefaults() error {
 	}
 	if count == 0 {
 		defSettings := Settings{
-			CompanyName:    "VANUR FARMER PRODUCER COMPANY LIMITED",
-			BrandEn:        "Siraazhi",
-			BrandTa:        "சீராழி",
-			Tagline:        "Pure Traditional Marachekku Oils",
-			Address:        "Thailapuram Village, Vanur, Villupuram, Tamil Nadu",
-			Phone:          "9876543210",
-			Fssai:          "12423031000494",
-			Gstin:          "",
-			GstDefaultOn:   true,
-			GstDefaultPct:  5,
-			BillPrefix:     "VFPC",
-			FinancialYear:  "2026-27",
-			FooterNoteEn:   "Thank you! Visit again.",
-			FooterNoteTa:   "நன்றி! மீண்டும் வருக!",
-			PayModes:       []string{"Cash", "UPI", "Card", "Credit"},
-			ThermalSize:    "80mm",
-			DefaultPrinter: "80mm",
-			MasterPin:      "1234",
+			CompanyName:         "Farmer Producer Company",
+			BrandEn:             "FPO Store",
+			BrandTa:             "",
+			Tagline:             "Farm-Fresh Producer Goods",
+			Address:             "",
+			Phone:               "",
+			Fssai:               "",
+			Gstin:               "",
+			GstDefaultOn:        true,
+			GstDefaultPct:       5,
+			BillPrefix:          "FPO",
+			FinancialYear:       "2026-27",
+			FooterNoteEn:        "Thank you! Visit again.",
+			FooterNoteTa:        "நன்றி! மீண்டும் வருக!",
+			PayModes:            []string{"Cash", "UPI", "Card", "Credit"},
+			ThermalSize:         "80mm",
+			DefaultPrinter:      "80mm",
+			MasterPin:           "1234",
+			ShowBankDetails:     true,
+			ShowUpiQR:           true,
+			OnboardingCompleted: false,
 		}
 		data, _ := json.Marshal(defSettings)
 		_, err := DB.Exec("INSERT INTO settings (id, data) VALUES (1, ?)", string(data))
@@ -391,22 +408,16 @@ func seedDefaults() error {
 		}
 	}
 
-	// Seed default products if empty
+	// Seed 3 starter 1L products if empty
 	var prodCount int
 	if err := DB.QueryRow("SELECT COUNT(*) FROM products").Scan(&prodCount); err != nil {
 		return err
 	}
 	if prodCount == 0 {
 		defaults := []Product{
-			{ID: "coco500", Category: "Coconut", CategoryTa: "தேங்காய்", Variant: "500 ml", VariantMl: 500, NameEn: "Coconut Oil 500ml", NameTa: "தேங்காய் எண்ணெய் 500மிலி", HSN: "1513", Barcode: "8901513005001", GSTPct: 5, Price: 140, MRP: 145, Stock: 50, LowAlert: 10, Unit: "Bottle"},
 			{ID: "coco1000", Category: "Coconut", CategoryTa: "தேங்காய்", Variant: "1 Litre", VariantMl: 1000, NameEn: "Coconut Oil 1L", NameTa: "தேங்காய் எண்ணெய் 1லி", HSN: "1513", Barcode: "8901513010001", GSTPct: 5, Price: 270, MRP: 275, Stock: 50, LowAlert: 10, Unit: "Bottle"},
-			{ID: "coco5000", Category: "Coconut", CategoryTa: "தேங்காய்", Variant: "5 Litre", VariantMl: 5000, NameEn: "Coconut Oil 5L", NameTa: "தேங்காய் எண்ணெய் 5லி", HSN: "1513", Barcode: "8901513050001", GSTPct: 5, Price: 1325, MRP: 1350, Stock: 20, LowAlert: 5, Unit: "Can"},
-			{ID: "gnut500", Category: "Groundnut", CategoryTa: "நிலக்கடலை", Variant: "500 ml", VariantMl: 500, NameEn: "Groundnut Oil 500ml", NameTa: "நிலக்கடலை எண்ணெய் 500மிலி", HSN: "1512", Barcode: "8901512005001", GSTPct: 5, Price: 110, MRP: 115, Stock: 50, LowAlert: 10, Unit: "Bottle"},
 			{ID: "gnut1000", Category: "Groundnut", CategoryTa: "நிலக்கடலை", Variant: "1 Litre", VariantMl: 1000, NameEn: "Groundnut Oil 1L", NameTa: "நிலக்கடலை எண்ணெய் 1லி", HSN: "1512", Barcode: "8901512010001", GSTPct: 5, Price: 210, MRP: 220, Stock: 50, LowAlert: 10, Unit: "Bottle"},
-			{ID: "gnut5000", Category: "Groundnut", CategoryTa: "நிலக்கடலை", Variant: "5 Litre", VariantMl: 5000, NameEn: "Groundnut Oil 5L", NameTa: "நிலக்கடலை எண்ணெய் 5லி", HSN: "1512", Barcode: "8901512050001", GSTPct: 5, Price: 1025, MRP: 1050, Stock: 20, LowAlert: 5, Unit: "Can"},
-			{ID: "ses500", Category: "Sesame", CategoryTa: "எள்", Variant: "500 ml", VariantMl: 500, NameEn: "Sesame Oil 500ml", NameTa: "நல்லெண்ணெய் 500மிலி", HSN: "1515", Barcode: "8901515005001", GSTPct: 5, Price: 195, MRP: 199, Stock: 50, LowAlert: 10, Unit: "Bottle"},
 			{ID: "ses1000", Category: "Sesame", CategoryTa: "எள்", Variant: "1 Litre", VariantMl: 1000, NameEn: "Sesame Oil 1L", NameTa: "நல்லெண்ணெய் 1லி", HSN: "1515", Barcode: "8901515010001", GSTPct: 5, Price: 380, MRP: 390, Stock: 50, LowAlert: 10, Unit: "Bottle"},
-			{ID: "ses5000", Category: "Sesame", CategoryTa: "எள்", Variant: "5 Litre", VariantMl: 5000, NameEn: "Sesame Oil 5L", NameTa: "நல்லெண்ணெய் 5லி", HSN: "1515", Barcode: "8901515050001", GSTPct: 5, Price: 1875, MRP: 1900, Stock: 20, LowAlert: 5, Unit: "Can"},
 		}
 		for _, p := range defaults {
 			_, err := DB.Exec(`INSERT INTO products 
@@ -445,7 +456,7 @@ func seedDefaults() error {
 func cleanTamilBrand(ta string) string {
 	t := strings.TrimSpace(ta)
 	if t == "" || strings.Contains(t, "?") || strings.Contains(t, "à®") || strings.Contains(t, "à¯") || strings.Contains(t, "\u00e0\u00ae") {
-		return "சீராழி"
+		return ""
 	}
 	return t
 }
@@ -472,8 +483,18 @@ func GetSettings() (Settings, error) {
 		return s, err
 	}
 	err = json.Unmarshal([]byte(raw), &s)
+	if !strings.Contains(raw, `"showBankDetails"`) {
+		s.ShowBankDetails = true
+	}
+	if !strings.Contains(raw, `"showUpiQr"`) {
+		s.ShowUpiQR = true
+	}
 	if strings.TrimSpace(s.MasterPin) == "" {
 		s.MasterPin = "1234"
+	}
+	// Preserve seamless upgrade for existing FPO FPCL installations
+	if !s.OnboardingCompleted && strings.Contains(strings.ToUpper(s.CompanyName), "FARMER PRODUCER") {
+		s.OnboardingCompleted = true
 	}
 	s.BrandTa = cleanTamilBrand(s.BrandTa)
 	s.FooterNoteTa = cleanTamilFooter(s.FooterNoteTa)
@@ -491,6 +512,63 @@ func GetMasterPin() string {
 
 // SaveSettings updates business configuration in settings table.
 // Flow: marshals struct to JSON -> executes SQL update.
+// LogosDir returns the directory where uploaded company logos (primarylogo.png, secondarylogo.png) are stored.
+func LogosDir() string {
+	baseDir := "data"
+	if currentDBPath != "" {
+		baseDir = filepath.Dir(currentDBPath)
+	}
+	dir := filepath.Join(baseDir, "logos")
+	_ = os.MkdirAll(dir, 0755)
+	return dir
+}
+
+// SaveLogoDataURL persists a base64 data:image/... URL as primarylogo.png or secondarylogo.png
+// in LogosDir(), returning the served URL path (e.g. "/logos/primarylogo.png").
+func SaveLogoDataURL(slot, val string) string {
+	fileName := "primarylogo.png"
+	if slot == "secondary" {
+		fileName = "secondarylogo.png"
+	} else if slot == "sign" {
+		fileName = "authorisedsign.png"
+	}
+	trimmed := strings.TrimSpace(val)
+	if idx := strings.Index(trimmed, "?"); idx != -1 && !strings.HasPrefix(trimmed, "data:") {
+		trimmed = trimmed[:idx]
+	}
+	targetPath := filepath.Join(LogosDir(), fileName)
+
+	if trimmed == "" {
+		_ = os.Remove(targetPath)
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "data:image/") {
+		comma := strings.Index(trimmed, ",")
+		if comma == -1 {
+			return val
+		}
+		raw, err := base64.StdEncoding.DecodeString(trimmed[comma+1:])
+		if err != nil {
+			return val
+		}
+		img, _, err := image.Decode(bytes.NewReader(raw))
+		if err != nil {
+			if wErr := os.WriteFile(targetPath, raw, 0644); wErr == nil {
+				return "/logos/" + fileName
+			}
+			return val
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err == nil {
+			if wErr := os.WriteFile(targetPath, buf.Bytes(), 0644); wErr == nil {
+				return "/logos/" + fileName
+			}
+		}
+		return val
+	}
+	return trimmed
+}
+
 func SaveSettings(s Settings) error {
 	if DB == nil {
 		return nil
@@ -502,6 +580,9 @@ func SaveSettings(s Settings) error {
 			s.MasterPin = "1234"
 		}
 	}
+	s.LogoPrimary = SaveLogoDataURL("primary", s.LogoPrimary)
+	s.LogoSecondary = SaveLogoDataURL("secondary", s.LogoSecondary)
+	s.AuthorisedSign = SaveLogoDataURL("sign", s.AuthorisedSign)
 	s.BrandTa = cleanTamilBrand(s.BrandTa)
 	s.FooterNoteTa = cleanTamilFooter(s.FooterNoteTa)
 	data, err := json.Marshal(s)
@@ -608,7 +689,7 @@ func NextBillSeq(prefix, fy string) (string, error) {
 	}
 
 	// 2. BULLETPROOF SYNC: Query the actual MAX numeric suffix from existing bills matching prefix & fy
-	// Format is: PREFIX/FY/NNNN (e.g. VFPC/2026-27/0044)
+	// Format is: PREFIX/FY/NNNN (e.g. FPO/2026-27/0044)
 	pattern := fmt.Sprintf("%s/%s/%%", prefix, fy)
 	rows, err := tx.Query("SELECT bill_no FROM bills WHERE bill_no LIKE ?", pattern)
 	maxExisting := 0
@@ -716,10 +797,20 @@ func CreateBill(bill Bill) (Bill, error) {
 
 	// Insert bill items & deduct stock
 	for _, it := range bill.Items {
+		itemMRP := it.MRP
+		if itemMRP <= 0 {
+			var prodMRP float64
+			_ = tx.QueryRow("SELECT COALESCE(mrp, 0) FROM products WHERE id = ?", it.ProductID).Scan(&prodMRP)
+			if prodMRP > 0 {
+				itemMRP = prodMRP
+			} else {
+				itemMRP = it.Price
+			}
+		}
 		_, err = tx.Exec(`INSERT INTO bill_items 
-			(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			bill.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, it.GSTPct, it.Amount, it.GSTPortion,
+			(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, mrp, gst_pct, amount, gst_portion)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			bill.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, itemMRP, it.GSTPct, it.Amount, it.GSTPortion,
 		)
 		if err != nil {
 			return bill, fmt.Errorf("insert bill item failed: %w", err)
@@ -885,10 +976,20 @@ func UpdateBill(bill Bill) (Bill, error) {
 
 	// 5. Insert new bill items and apply new stock deductions
 	for _, it := range bill.Items {
+		itemMRP := it.MRP
+		if itemMRP <= 0 {
+			var prodMRP float64
+			_ = tx.QueryRow("SELECT COALESCE(mrp, 0) FROM products WHERE id = ?", it.ProductID).Scan(&prodMRP)
+			if prodMRP > 0 {
+				itemMRP = prodMRP
+			} else {
+				itemMRP = it.Price
+			}
+		}
 		_, err = tx.Exec(`INSERT INTO bill_items 
-			(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			bill.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, it.GSTPct, it.Amount, it.GSTPortion,
+			(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, mrp, gst_pct, amount, gst_portion)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			bill.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, itemMRP, it.GSTPct, it.Amount, it.GSTPortion,
 		)
 		if err != nil {
 			return bill, fmt.Errorf("insert bill item failed: %w", err)
@@ -1039,11 +1140,16 @@ func GetBills(from, to string) ([]Bill, error) {
 
 	// Fetch items for each bill
 	for i := range list {
-		iRows, err := DB.Query("SELECT product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion FROM bill_items WHERE bill_id = ?", list[i].ID)
+		iRows, err := DB.Query(`SELECT bi.product_id, bi.name_en, bi.name_ta, bi.hsn, bi.barcode, bi.qty, bi.price,
+			CASE WHEN COALESCE(bi.mrp, 0) > 0 THEN bi.mrp WHEN COALESCE(p.mrp, 0) > 0 THEN p.mrp ELSE bi.price END,
+			bi.gst_pct, bi.amount, bi.gst_portion
+			FROM bill_items bi
+			LEFT JOIN products p ON bi.product_id = p.id
+			WHERE bi.bill_id = ?`, list[i].ID)
 		if err == nil {
 			for iRows.Next() {
 				var it BillItem
-				if err := iRows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
+				if err := iRows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.MRP, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
 					list[i].Items = append(list[i].Items, it)
 				}
 			}
@@ -1078,12 +1184,17 @@ func GetBillByID(id string) (Bill, error) {
 		}
 	}
 
-	rows, err := DB.Query("SELECT product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion FROM bill_items WHERE bill_id = ?", b.ID)
+	rows, err := DB.Query(`SELECT bi.product_id, bi.name_en, bi.name_ta, bi.hsn, bi.barcode, bi.qty, bi.price,
+		CASE WHEN COALESCE(bi.mrp, 0) > 0 THEN bi.mrp WHEN COALESCE(p.mrp, 0) > 0 THEN p.mrp ELSE bi.price END,
+		bi.gst_pct, bi.amount, bi.gst_portion
+		FROM bill_items bi
+		LEFT JOIN products p ON bi.product_id = p.id
+		WHERE bi.bill_id = ?`, b.ID)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var it BillItem
-			if err := rows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
+			if err := rows.Scan(&it.ProductID, &it.NameEn, &it.NameTa, &it.HSN, &it.Barcode, &it.Qty, &it.Price, &it.MRP, &it.GSTPct, &it.Amount, &it.GSTPortion); err == nil {
 				b.Items = append(b.Items, it)
 			}
 		}
@@ -2555,9 +2666,9 @@ func RestoreBillsAndMoves(bills []Bill, moves []StockMove) error {
 		_, _ = tx.Exec("DELETE FROM bill_items WHERE bill_id = ?", b.ID)
 		for _, it := range b.Items {
 			_, err = tx.Exec(`INSERT INTO bill_items 
-				(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, gst_pct, amount, gst_portion)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				b.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, it.GSTPct, it.Amount, it.GSTPortion,
+				(bill_id, product_id, name_en, name_ta, hsn, barcode, qty, price, mrp, gst_pct, amount, gst_portion)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				b.ID, it.ProductID, it.NameEn, it.NameTa, it.HSN, it.Barcode, it.Qty, it.Price, it.MRP, it.GSTPct, it.Amount, it.GSTPortion,
 			)
 			if err != nil {
 				return err
@@ -2766,4 +2877,141 @@ func StartAutoBackupScheduler(stopChan <-chan struct{}) {
 			}
 		}
 	}()
+}
+
+// ClearProductsIfNoBills removes starter sample products only if no bills have been created yet.
+func ClearProductsIfNoBills() (bool, error) {
+	if DB == nil {
+		return false, fmt.Errorf("database not initialized")
+	}
+	var billCount int
+	if err := DB.QueryRow("SELECT COUNT(*) FROM bills").Scan(&billCount); err != nil {
+		return false, err
+	}
+	if billCount > 0 {
+		return false, nil
+	}
+	if _, err := DB.Exec("DELETE FROM products"); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// GetDiagnostics returns system health, DB write status, backup status, and security checks.
+func GetDiagnostics() map[string]interface{} {
+	res := map[string]interface{}{
+		"dbPath": currentDBPath,
+	}
+	if DB == nil {
+		res["dbWritable"] = false
+		res["dbError"] = "database not initialized"
+		return res
+	}
+
+	// Test DB write capability safely via meta ping
+	_, err := DB.Exec("INSERT OR REPLACE INTO meta (key, val) VALUES ('diag_ping', ?)", time.Now().Format(time.RFC3339))
+	res["dbWritable"] = err == nil
+	if err != nil {
+		res["dbError"] = err.Error()
+	}
+
+	var prodCount, billCount, custCount int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM products").Scan(&prodCount)
+	_ = DB.QueryRow("SELECT COUNT(*) FROM bills").Scan(&billCount)
+	_ = DB.QueryRow("SELECT COUNT(*) FROM customers").Scan(&custCount)
+	res["productsCount"] = prodCount
+	res["billsCount"] = billCount
+	res["customersCount"] = custCount
+
+	lastBackup, primaryDir, backupCount := GetBackupStatus()
+	res["lastBackup"] = lastBackup
+	res["backupDir"] = primaryDir
+	res["backupCount"] = backupCount
+
+	s, _ := GetSettings()
+	res["onboardingCompleted"] = s.OnboardingCompleted
+	res["usingDefaultPin"] = strings.TrimSpace(GetMasterPin()) == "1234"
+	res["secondaryBackupDir"] = strings.TrimSpace(s.SecondaryBackupDir)
+	if secDir := strings.TrimSpace(s.SecondaryBackupDir); secDir != "" {
+		secOK := false
+		if mkErr := os.MkdirAll(secDir, 0755); mkErr == nil {
+			probe := filepath.Join(secDir, ".farm2bill_write_probe")
+			if wErr := os.WriteFile(probe, []byte("ok"), 0644); wErr == nil {
+				_ = os.Remove(probe)
+				secOK = true
+			}
+		}
+		res["secondaryBackupWritable"] = secOK
+	}
+	return res
+}
+
+// RestoreFromDBBytes validates an uploaded SQLite .db backup, takes a pre-restore safety snapshot,
+// closes the active connection, replaces pos.db atomically, and re-initializes the database.
+func RestoreFromDBBytes(raw []byte) error {
+	if len(raw) < 100 || string(raw[:16]) != "SQLite format 3\x00" {
+		return fmt.Errorf("invalid SQLite .db file header")
+	}
+	if currentDBPath == "" {
+		return fmt.Errorf("active database path is not configured")
+	}
+
+	tmpFile, err := os.CreateTemp("", "farm2bill_restore_*.db")
+	if err != nil {
+		return fmt.Errorf("failed to create temp file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := tmpFile.Write(raw); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("failed to write temp db: %w", err)
+	}
+	_ = tmpFile.Close()
+
+	// Validate integrity and expected schema before touching live pos.db
+	testConn, err := sql.Open("sqlite", tmpPath)
+	if err != nil {
+		return fmt.Errorf("failed to open uploaded .db: %w", err)
+	}
+	var qc string
+	if err := testConn.QueryRow("PRAGMA quick_check").Scan(&qc); err != nil || strings.ToLower(qc) != "ok" {
+		_ = testConn.Close()
+		return fmt.Errorf("uploaded .db failed integrity check: %v (%s)", err, qc)
+	}
+	var dummy int
+	for _, tbl := range []string{"settings", "products", "bills"} {
+		if err := testConn.QueryRow("SELECT COUNT(*) FROM " + tbl).Scan(&dummy); err != nil {
+			_ = testConn.Close()
+			return fmt.Errorf("uploaded .db is missing required table %q: %w", tbl, err)
+		}
+	}
+	_ = testConn.Close()
+
+	// Pre-restore safety snapshot
+	preBackup, _, _, _ := BackupNow(14)
+
+	dbPath := currentDBPath
+	if err := CloseDB(); err != nil {
+		_ = InitDB(dbPath)
+		return fmt.Errorf("failed to close active database: %w", err)
+	}
+
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+
+	if err := os.WriteFile(dbPath, raw, 0644); err != nil {
+		if preBackup != "" {
+			if orig, rErr := os.ReadFile(preBackup); rErr == nil {
+				_ = os.WriteFile(dbPath, orig, 0644)
+			}
+		}
+		_ = InitDB(dbPath)
+		return fmt.Errorf("failed to write restored database: %w", err)
+	}
+
+	if err := InitDB(dbPath); err != nil {
+		return fmt.Errorf("restored database failed to initialize: %w", err)
+	}
+	return nil
 }

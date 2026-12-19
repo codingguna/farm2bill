@@ -36,13 +36,15 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 
-	"siraazhi-pos/db"
-	"siraazhi-pos/web"
+	"farm2bill/db"
+	"farm2bill/web"
 
 	qrcode "github.com/skip2/go-qrcode"
 )
@@ -631,7 +633,7 @@ func PrintDocumentWin32(printerName, docName, content, paperSize, orientation, c
 			strings.Contains(line, "RETAIL CASH BILL") ||
 			strings.Contains(line, "TOTAL INVOICE VALUE") ||
 			strings.Contains(line, "GRAND TOTAL") ||
-			strings.Contains(line, "VANUR FARMER") ||
+			strings.Contains(line, "FARMER PRODUCER") ||
 			strings.Contains(line, "BILLED TO") ||
 			strings.Contains(line, "INVOICE DETAILS") ||
 			strings.Contains(line, "Description of Goods") ||
@@ -800,7 +802,7 @@ func PrintTestSlipGDI(printerName, paperSize, orientation, colorMode string, s *
 	}
 	defer procDeleteDC.Call(hdc)
 
-	pDocName, _ := syscall.UTF16PtrFromString("Siraazhi POS Test Slip")
+	pDocName, _ := syscall.UTF16PtrFromString("Farm2Bill Test Slip")
 	docInfo := DOCINFOW{
 		cbSize:      int32(unsafe.Sizeof(DOCINFOW{})),
 		lpszDocName: pDocName,
@@ -1003,7 +1005,6 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 
 	fTitleSize := 15.5
 	fBrandSize := 12.5
-	fBadgeSize := 11.5
 	fSubSize := 9.5
 	fSubBoldSize := 9.5
 	fTableHSize := 9.5
@@ -1018,7 +1019,6 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	if isHalf {
 		fTitleSize = 12.0
 		fBrandSize = 10.0
-		fBadgeSize = 9.5
 		fSubSize = 8.0
 		fSubBoldSize = 8.0
 		fTableHSize = 8.5
@@ -1033,7 +1033,6 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 
 	fTitle := createFont(fTitleSize, true)
 	fBrand := createFont(fBrandSize, true)
-	fBadge := createFont(fBadgeSize, true)
 	fSub := createFont(fSubSize, false)
 	fSubBold := createFont(fSubBoldSize, true)
 	fTableH := createFont(fTableHSize, true)
@@ -1050,33 +1049,32 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	hBrushWhite := createBrush(colorWhite)
 	hBrushHeader := createBrush(colorLightGray)
 	hBrushTaxH := createBrush(colorTaxGray)
-	hBrushBlack := createBrush(colorBlack)
 
-	companyName := "VANUR FARMER PRODUCER COMPANY LIMITED"
+	companyName := "FARMER PRODUCER COMPANY"
 	if s != nil && s.CompanyName != "" {
 		companyName = strings.ToUpper(s.CompanyName)
 	}
-	brandEn := "Siraazhi"
+	brandEn := ""
 	if s != nil && s.BrandEn != "" {
 		brandEn = s.BrandEn
 	}
-	brandTa := "சீராழி"
+	brandTa := ""
 	if s != nil && s.BrandTa != "" && !strings.Contains(s.BrandTa, "?") && !strings.Contains(s.BrandTa, "à®") && !strings.Contains(s.BrandTa, "à¯") {
 		brandTa = s.BrandTa
 	}
-	tagline := "Pure Traditional Marachekku Oils"
+	tagline := ""
 	if s != nil && s.Tagline != "" {
 		tagline = s.Tagline
 	}
-	address := "Thailapuram Village, Vanur, Villupuram, Tamil Nadu"
+	address := ""
 	if s != nil && s.Address != "" {
 		address = s.Address
 	}
-	phone := "9876543210"
+	phone := ""
 	if s != nil && s.Phone != "" {
 		phone = s.Phone
 	}
-	fssai := "12423031000494"
+	fssai := ""
 	if s != nil && s.Fssai != "" {
 		fssai = s.Fssai
 	}
@@ -1093,10 +1091,6 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	if bill.Customer.Address != "" {
 		custAddr = bill.Customer.Address
 	}
-	custType := "Customer Type: Consumer / Unregistered"
-	if bill.Customer.Gstin != "" {
-		custType = "Customer GSTIN: " + bill.Customer.Gstin
-	}
 	placeOfSupply := "Tamil Nadu"
 	if bill.Customer.State != "" {
 		placeOfSupply = bill.Customer.State
@@ -1112,68 +1106,95 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 		curY += scaleY(3.2)
 	}
 
-	// 1. Header Block
-	drawText(companyName, left, curY, left+scaleX(120), curY+scaleY(6*vMult), fTitle, colorBlack, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
-	badgeText := "RETAIL CASH BILL"
+	// 1. Centered Invoice Title + Underline (matching Save-as-PDF template)
+	invTitle := "INVOICE"
 	if bill.GSTOn {
-		badgeText = "TAX INVOICE"
+		invTitle = "TAX INVOICE"
 	}
-	badgeW := scaleX(36)
-	badgeH := scaleY(5.5 * vMult)
-	fillRect(right-badgeW, curY, right, curY+badgeH, hBrushBlack)
-	drawText(badgeText, right-badgeW, curY, right, curY+badgeH, fBadge, colorWhite, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText(invTitle, left, curY, right, curY+scaleY(5.5*vMult), fTitle, colorBlack, DT_CENTER|DT_SINGLELINE|DT_NOPREFIX)
+	curY += scaleY(5.8 * vMult)
+	midX := (left + right) / 2
+	drawLine(midX-scaleX(14), curY, midX+scaleX(14), curY, hPenThick)
+	curY += scaleY(2.2 * vMult)
 
-	curY += scaleY(6.5 * vMult)
-	drawText(fmt.Sprintf("%s (%s) — %s", brandEn, brandTa, tagline), left, curY, left+scaleX(120), curY+scaleY(5*vMult), fBrand, colorDarkGreen, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("Invoice No: "+bill.BillNo, right-scaleX(60), curY, right, curY+scaleY(4.5*vMult), fTableB, colorBlack, DT_RIGHT|DT_SINGLELINE|DT_NOPREFIX)
+	// Boxed Company Header (Left: Company/Brand/FSSAI, Right: Address/GSTIN/Phone/Email)
+	hdrH := scaleY(21.5 * vMult)
+	drawRect(left, curY, right, curY+hdrH, hPenBorder, hBrushWhite)
 
-	curY += scaleY(5 * vMult)
-	drawText(address, left, curY, left+scaleX(120), curY+scaleY(4.5*vMult), fSub, colorDarkGray, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("Date: "+bill.Date, right-scaleX(60), curY, right, curY+scaleY(4.5*vMult), fTableB, colorBlack, DT_RIGHT|DT_SINGLELINE|DT_NOPREFIX)
-
-	curY += scaleY(4.5 * vMult)
-	phoneLine := fmt.Sprintf("Phone: %s | FSSAI Lic. No: %s", phone, fssai)
-	drawText(phoneLine, left, curY, left+scaleX(120), curY+scaleY(4.5*vMult), fSub, colorBlack, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
-	modeText := "Mode: " + bill.PayMode
-	if bill.PayMode == "Split" || (bill.CashPaid > 0 && bill.UPIPaid > 0) {
-		modeText = fmt.Sprintf("Mode: Split (Cash: ₹%.0f, UPI: ₹%.0f)", bill.CashPaid, bill.UPIPaid)
+	drawText(companyName, left+scaleX(4), curY+scaleY(2.0*vMult), left+scaleX(112), curY+scaleY(7.5*vMult), fTitle, colorBlack, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
+	brandLine := ""
+	if brandEn != "" && brandTa != "" {
+		brandLine = fmt.Sprintf("%s (%s)", brandEn, brandTa)
+	} else if brandEn != "" {
+		brandLine = brandEn
+	} else if brandTa != "" {
+		brandLine = brandTa
 	}
-	drawText(modeText, right-scaleX(75), curY, right, curY+scaleY(4.5*vMult), fTableB, colorBlack, DT_RIGHT|DT_SINGLELINE|DT_NOPREFIX)
-
-	curY += scaleY(4.5 * vMult)
-	if s != nil && s.Gstin != "" {
-		drawText("GSTIN: "+s.Gstin+" | State: 33 - Tamil Nadu", left, curY, left+scaleX(120), curY+scaleY(4.5*vMult), fSubBold, colorBlack, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
-		curY += scaleY(5 * vMult)
+	if tagline != "" {
+		if brandLine != "" {
+			brandLine += " — " + tagline
+		} else {
+			brandLine = tagline
+		}
+	}
+	if brandLine != "" {
+		drawText(brandLine, left+scaleX(4), curY+scaleY(7.8*vMult), left+scaleX(112), curY+scaleY(12.5*vMult), fBrand, colorDarkGreen, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
+	}
+	if fssai != "" {
+		drawText("FSSAI Lic. No: "+fssai, left+scaleX(4), curY+scaleY(13.0*vMult), left+scaleX(112), curY+scaleY(17.5*vMult), fSub, colorBlack, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
 	}
 
-	drawLine(left, curY, right, curY, hPenThick)
-	curY += scaleY(3 * vMult)
+	hdrRightY := curY + scaleY(2.0*vMult)
+	if address != "" {
+		drawText(address, left+scaleX(114), hdrRightY, right-scaleX(4), hdrRightY+scaleY(4.5*vMult), fSub, colorDarkGray, DT_RIGHT|DT_SINGLELINE|DT_NOPREFIX)
+		hdrRightY += scaleY(4.8 * vMult)
+	}
+	if s != nil && strings.TrimSpace(s.Gstin) != "" {
+		drawText("GSTIN: "+strings.TrimSpace(s.Gstin), left+scaleX(114), hdrRightY, right-scaleX(4), hdrRightY+scaleY(4.5*vMult), fSubBold, colorBlack, DT_RIGHT|DT_SINGLELINE|DT_NOPREFIX)
+		hdrRightY += scaleY(4.8 * vMult)
+	}
+	if phone != "" {
+		drawText("Phone: "+phone, left+scaleX(114), hdrRightY, right-scaleX(4), hdrRightY+scaleY(4.5*vMult), fSub, colorBlack, DT_RIGHT|DT_SINGLELINE|DT_NOPREFIX)
+		hdrRightY += scaleY(4.8 * vMult)
+	}
+	if s != nil && strings.TrimSpace(s.Email) != "" {
+		drawText("Email: "+strings.TrimSpace(s.Email), left+scaleX(114), hdrRightY, right-scaleX(4), hdrRightY+scaleY(4.5*vMult), fSub, colorBlack, DT_RIGHT|DT_SINGLELINE|DT_NOPREFIX)
+	}
 
-	// 2. Billed To Details Grid (Left: Customer, Center: Logos, Right: Invoice Info)
-	bH := scaleY(22 * vMult)
+	curY += hdrH + scaleY(2.5*vMult)
+
+	// 2. Billed To Details Grid (Left: Customer, Center: Logos, Right: Bill Metadata)
+	bH := scaleY(23.5 * vMult)
 	drawRect(left, curY, right, curY+bH, hPenBorder, hBrushWhite)
-	drawText("BILLED TO (CUSTOMER):", left+scaleX(4), curY+scaleY(1.5*vMult), left+scaleX(76), curY+scaleY(5*vMult), fDecl, colorMuted, DT_LEFT|DT_NOPREFIX)
-	drawText(custName, left+scaleX(4), curY+scaleY(5.5*vMult), left+scaleX(76), curY+scaleY(10.5*vMult), fTitle, colorBlack, DT_LEFT|DT_NOPREFIX)
-	drawText("Mobile: "+custPhone, left+scaleX(4), curY+scaleY(11*vMult), left+scaleX(76), curY+scaleY(15*vMult), fSub, colorBlack, DT_LEFT|DT_NOPREFIX)
-	drawText("Address: "+custAddr, left+scaleX(4), curY+scaleY(15.5*vMult), left+scaleX(76), curY+scaleY(20*vMult), fSub, colorDarkGray, DT_LEFT|DT_NOPREFIX)
+	drawText("BILLED TO :", left+scaleX(4), curY+scaleY(1.8*vMult), left+scaleX(76), curY+scaleY(5.2*vMult), fDecl, colorMuted, DT_LEFT|DT_NOPREFIX)
+	drawText(custName, left+scaleX(4), curY+scaleY(5.8*vMult), left+scaleX(76), curY+scaleY(10.8*vMult), fTitle, colorBlack, DT_LEFT|DT_NOPREFIX)
+	drawText("Mobile: "+custPhone, left+scaleX(4), curY+scaleY(11.5*vMult), left+scaleX(76), curY+scaleY(15.5*vMult), fSub, colorBlack, DT_LEFT|DT_NOPREFIX)
+	drawText("Address: "+custAddr, left+scaleX(4), curY+scaleY(16.0*vMult), left+scaleX(76), curY+scaleY(20.5*vMult), fSub, colorDarkGray, DT_LEFT|DT_NOPREFIX)
 
 	// Centered Store Logo(s)
-	drawStoreLogosGDI(hdc, s, left+scaleX(76), curY+scaleY(2*vMult), scaleX(38), scaleY(18*vMult))
+	drawStoreLogosGDI(hdc, s, left+scaleX(76), curY+scaleY(2*vMult), scaleX(38), scaleY(19.5*vMult))
 
-	drawText(custType, right-scaleX(74), curY+scaleY(5.5*vMult), right-scaleX(4), curY+scaleY(10*vMult), fSubBold, colorBlack, DT_RIGHT|DT_NOPREFIX)
-	drawText("Place of Supply: "+placeOfSupply, right-scaleX(74), curY+scaleY(10.5*vMult), right-scaleX(4), curY+scaleY(15*vMult), fSub, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	modeText := bill.PayMode
+	if bill.PayMode == "Split" || (bill.CashPaid > 0 && bill.UPIPaid > 0) {
+		modeText = fmt.Sprintf("Split (Cash: ₹%.0f, UPI: ₹%.0f)", bill.CashPaid, bill.UPIPaid)
+	}
+	drawText("Bill No: "+bill.BillNo, right-scaleX(74), curY+scaleY(2.0*vMult), right-scaleX(4), curY+scaleY(6.0*vMult), fSubBold, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	drawText("Date: "+bill.Date, right-scaleX(74), curY+scaleY(6.2*vMult), right-scaleX(4), curY+scaleY(10.2*vMult), fSub, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	drawText("Payment Type: "+modeText, right-scaleX(74), curY+scaleY(10.4*vMult), right-scaleX(4), curY+scaleY(14.4*vMult), fSub, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	drawText("Place of Supply: "+placeOfSupply, right-scaleX(74), curY+scaleY(14.6*vMult), right-scaleX(4), curY+scaleY(18.6*vMult), fSub, colorBlack, DT_RIGHT|DT_NOPREFIX)
 	if bill.Customer.Gstin != "" {
-		drawText("Cust GSTIN: "+bill.Customer.Gstin, right-scaleX(74), curY+scaleY(15.5*vMult), right-scaleX(4), curY+scaleY(20*vMult), fSubBold, colorBlack, DT_RIGHT|DT_NOPREFIX)
+		drawText("Cust GSTIN: "+bill.Customer.Gstin, right-scaleX(74), curY+scaleY(18.8*vMult), right-scaleX(4), curY+scaleY(22.5*vMult), fSubBold, colorBlack, DT_RIGHT|DT_NOPREFIX)
 	}
 	curY += bH + scaleY(3*vMult)
 
-	// 3. Items Table
-	w0 := scaleX(10) // #
-	w2 := scaleX(26) // HSN
-	w3 := scaleX(18) // Qty
-	w4 := scaleX(30) // Unit Rate
-	w5 := scaleX(34) // Total Amount
-	w1 := width - (w0 + w2 + w3 + w4 + w5)
+	// 3. Items Table (S.No | Description | Qty | MRP | Disc. % | Net Price | Amount)
+	w0 := scaleX(9)  // S.No
+	w2 := scaleX(14) // Qty
+	w3 := scaleX(23) // MRP
+	w4 := scaleX(22) // Disc. %
+	w5 := scaleX(24) // Net Price (Selling Price)
+	w6 := scaleX(26) // Amount
+	w1 := width - (w0 + w2 + w3 + w4 + w5 + w6)
 
 	x0 := left
 	x1 := x0 + w0
@@ -1181,7 +1202,8 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	x3 := x2 + w2
 	x4 := x3 + w3
 	x5 := x4 + w4
-	x6 := right
+	x6 := x5 + w5
+	x7 := right
 
 	hH := scaleY(7 * vMult)
 	fillRect(left, curY, right, curY+hH, hBrushHeader)
@@ -1191,13 +1213,15 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	drawLine(x3, curY, x3, curY+hH, hPenBorder)
 	drawLine(x4, curY, x4, curY+hH, hPenBorder)
 	drawLine(x5, curY, x5, curY+hH, hPenBorder)
+	drawLine(x6, curY, x6, curY+hH, hPenBorder)
 
 	drawText("#", x0, curY, x1, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 	drawText("Description of Goods", x1+scaleX(2), curY, x2-scaleX(2), curY+hH, fTableH, colorBlack, DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("HSN", x2, curY, x3, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("Qty", x3, curY, x4, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("Unit Rate", x4, curY, x5-scaleX(2), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-	drawText("Total Amount", x5, curY, x6-scaleX(2), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("Qty", x2, curY, x3, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("MRP Price", x3, curY, x4-scaleX(1.5), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("Disc. %", x4, curY, x5, curY+hH, fTableH, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("Net Price", x5, curY, x6-scaleX(1.5), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	drawText("Amount", x6, curY, x7-scaleX(1.5), curY+hH, fTableH, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 	curY += hH
 
 	for idx, it := range bill.Items {
@@ -1211,6 +1235,7 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 		drawLine(x3, curY, x3, curY+rH, hPenBorder)
 		drawLine(x4, curY, x4, curY+rH, hPenBorder)
 		drawLine(x5, curY, x5, curY+rH, hPenBorder)
+		drawLine(x6, curY, x6, curY+rH, hPenBorder)
 
 		drawText(fmt.Sprintf("%d", idx+1), x0, curY, x1, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		nameEn := it.NameEn
@@ -1220,8 +1245,11 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 		nameTa := it.NameTa
 
 		if !isHalf && nameTa != "" {
-			drawText(nameEn, x1+scaleX(2), curY+scaleY(1*vMult), x2-scaleX(2), curY+scaleY(5.5*vMult), fTableB, colorBlack, DT_LEFT|DT_NOPREFIX)
-			drawText(nameTa, x1+scaleX(2), curY+scaleY(5.5*vMult), x2-scaleX(2), curY+scaleY(9.5*vMult), fTableTa, colorDarkGray, DT_LEFT|DT_NOPREFIX)
+			drawText(nameEn, x1+scaleX(2), curY+scaleY(0.8*vMult), x2-scaleX(2), curY+scaleY(4.8*vMult), fTableB, colorBlack, DT_LEFT|DT_NOPREFIX)
+			drawText(nameTa, x1+scaleX(2), curY+scaleY(4.6*vMult), x2-scaleX(2), curY+scaleY(7.8*vMult), fTableTa, colorDarkGray, DT_LEFT|DT_NOPREFIX)
+			if it.HSN != "" {
+				drawText("HSN: "+it.HSN, x1+scaleX(2), curY+scaleY(7.5*vMult), x2-scaleX(2), curY+scaleY(10.2*vMult), fDecl, colorMuted, DT_LEFT|DT_NOPREFIX)
+			}
 		} else {
 			displayName := nameEn
 			if isHalf && nameTa != "" {
@@ -1230,10 +1258,21 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 			drawText(displayName, x1+scaleX(2), curY, x2-scaleX(2), curY+rH, fTableB, colorBlack, DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		}
 
-		drawText(it.HSN, x2, curY, x3, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-		drawText(fmt.Sprintf("%.2f", it.Qty), x3, curY, x4, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-		drawText(fmt.Sprintf("₹%.2f", it.Price), x4, curY, x5-scaleX(2), curY+rH, fTableR, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
-		drawText(fmt.Sprintf("₹%.2f", it.Amount), x5, curY, x6-scaleX(2), curY+rH, fTableB, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		mrp := it.MRP
+		if mrp <= 0 {
+			mrp = it.Price
+		}
+		discText := "0%"
+		if mrp > it.Price && mrp > 0 {
+			discPct := ((mrp - it.Price) / mrp) * 100
+			discText = fmt.Sprintf("%.1f%%", discPct)
+		}
+
+		drawText(fmt.Sprintf("%.2f", it.Qty), x2, curY, x3, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		drawText(fmt.Sprintf("₹%.2f", mrp), x3, curY, x4-scaleX(1.5), curY+rH, fTableR, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		drawText(discText, x4, curY, x5, curY+rH, fTableR, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		drawText(fmt.Sprintf("₹%.2f", it.Price), x5, curY, x6-scaleX(1.5), curY+rH, fTableR, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		drawText(fmt.Sprintf("₹%.2f", it.Amount), x6, curY, x7-scaleX(1.5), curY+rH, fTableB, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		curY += rH
 	}
 
@@ -1249,6 +1288,7 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 			drawLine(x3, curY, x3, tBottom, hPenBorder)
 			drawLine(x4, curY, x4, tBottom, hPenBorder)
 			drawLine(x5, curY, x5, tBottom, hPenBorder)
+			drawLine(x6, curY, x6, tBottom, hPenBorder)
 			curY = minBottomStartY
 		} else {
 			curY += scaleY(3 * vMult)
@@ -1289,7 +1329,20 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 		drawText("IGST", tx4, tY, tx5, tY+scaleY(5.5*vMult), fDecl, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		drawText("Total Tax", tx5, tY, tx6, tY+scaleY(5.5*vMult), fDecl, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 
-		drawText("1512 / 1513", tx0, tY+scaleY(5.5*vMult), tx1, tY+scaleY(12*vMult), fDecl, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+		hsnSeen := map[string]bool{}
+		var hsnList []string
+		for _, it := range bill.Items {
+			h := strings.TrimSpace(it.HSN)
+			if h != "" && !hsnSeen[h] {
+				hsnSeen[h] = true
+				hsnList = append(hsnList, h)
+			}
+		}
+		hsnDisplay := "-"
+		if len(hsnList) > 0 {
+			hsnDisplay = strings.Join(hsnList, " / ")
+		}
+		drawText(hsnDisplay, tx0, tY+scaleY(5.5*vMult), tx1, tY+scaleY(12*vMult), fDecl, colorBlack, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		drawText(fmt.Sprintf("₹%.2f", bill.Taxable), tx1, tY+scaleY(5.5*vMult), tx2-scaleX(1), tY+scaleY(12*vMult), fDecl, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		drawText(fmt.Sprintf("₹%.2f", bill.CGST), tx2, tY+scaleY(5.5*vMult), tx3-scaleX(1), tY+scaleY(12*vMult), fDecl, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 		drawText(fmt.Sprintf("₹%.2f", bill.SGST), tx3, tY+scaleY(5.5*vMult), tx4-scaleX(1), tY+scaleY(12*vMult), fDecl, colorBlack, DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
@@ -1322,8 +1375,20 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	}
 
 	// 5. Grand Total Row
+	totalSavings := 0.0
+	for _, it := range bill.Items {
+		if it.MRP > it.Price && it.MRP > 0 {
+			totalSavings += (it.MRP - it.Price) * it.Qty
+		}
+	}
+	if bill.Discount > 0 {
+		totalSavings += bill.Discount
+	}
 	drawLine(left, curY, right, curY, hPenThick)
 	curY += scaleY(1 * vMult)
+	if totalSavings > 0.005 {
+		drawText(fmt.Sprintf("You Saved ₹%.2f on MRP Today!", totalSavings), left+scaleX(2), curY, right-scaleX(86), curY+scaleY(6.5*vMult), fSubBold, colorDarkGreen, DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
+	}
 	drawText("GRAND TOTAL:", right-scaleX(85), curY, right-scaleX(36), curY+scaleY(6.5*vMult), fTotal, colorBlack, DT_RIGHT|DT_VCENTER|DT_NOPREFIX)
 	drawText(fmt.Sprintf("₹%.2f", bill.GrandTotal), right-scaleX(36), curY, right, curY+scaleY(6.5*vMult), fTotal, colorBlack, DT_RIGHT|DT_VCENTER|DT_NOPREFIX)
 	curY += scaleY(6.5 * vMult)
@@ -1339,20 +1404,22 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	drawText(fmt.Sprintf("Balance Due: ₹%.2f", bill.Balance), right-scaleX(85), curY, right, curY+scaleY(4.5*vMult), fTableB, colorBlack, DT_RIGHT|DT_NOPREFIX)
 	curY += scaleY(6 * vMult)
 
-	// Bank Details & Payment/Verification QR Codes Block for A4 Invoices
+	// Bank Details & UPI Payment QR Code Block for A4 Invoices
 	if !isHalf {
-		hasBank := s != nil && (s.BankName != "" || s.BankAccountNo != "" || s.BankIFSC != "")
-		upiPayload, verifyPayload, upiID := buildBillQRPayloads(bill, s)
-		upiImg := generateQRImage(upiPayload, 220)
-		verifyImg := generateQRImage(verifyPayload, 220)
+		hasBank := s != nil && s.ShowBankDetails && (s.BankName != "" || s.BankAccountNo != "" || s.BankIFSC != "")
+		var upiImg image.Image
+		if s != nil && s.ShowUpiQR {
+			upiPayload, _, _ := buildBillQRPayloads(bill, s)
+			upiImg = generateQRImage(upiPayload, 220)
+		}
 
-		if hasBank || upiImg != nil || verifyImg != nil {
-			bankBoxH := scaleY(25)
+		if hasBank || upiImg != nil {
+			bankBoxH := scaleY(24)
 			drawRect(left, curY, right, curY+bankBoxH, hPenBorder, hBrushWhite)
 
 			textRight := right - scaleX(4)
-			if upiImg != nil || verifyImg != nil {
-				textRight = right - scaleX(48)
+			if upiImg != nil {
+				textRight = right - scaleX(26)
 			}
 
 			if hasBank {
@@ -1387,26 +1454,17 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 					drawText(bankLine2, left+scaleX(3), curY+scaleY(11.5), textRight, curY+scaleY(17.0), fSubBold, colorBlack, DT_LEFT|DT_NOPREFIX)
 				}
 			} else {
-				drawText("PAYMENT & DIGITAL VERIFICATION", left+scaleX(3), curY+scaleY(4.0), textRight, curY+scaleY(8.5), fSubBold, colorBlack, DT_LEFT|DT_NOPREFIX)
-				drawText(fmt.Sprintf("Scan UPI QR to pay ₹%.2f (%s) or Verify QR for items.", bill.GrandTotal, upiID), left+scaleX(3), curY+scaleY(9.5), textRight, curY+scaleY(16.0), fDecl, colorDarkGray, DT_LEFT|DT_WORDBREAK|DT_NOPREFIX)
+				drawText("UPI PAYMENT", left+scaleX(3), curY+scaleY(4.0), textRight, curY+scaleY(8.5), fSubBold, colorBlack, DT_LEFT|DT_NOPREFIX)
+				drawText(fmt.Sprintf("Scan QR code with any UPI app to pay ₹%.2f.", bill.GrandTotal), left+scaleX(3), curY+scaleY(9.5), textRight, curY+scaleY(16.0), fDecl, colorDarkGray, DT_LEFT|DT_WORDBREAK|DT_NOPREFIX)
 			}
 
 			qrSizeX := scaleX(17)
 			qrSizeY := scaleY(17)
 			qrY := curY + scaleY(1.5)
-			if verifyImg != nil {
-				vx := right - scaleX(20)
-				drawImageGDI(hdc, verifyImg, vx, qrY, qrSizeX, qrSizeY)
-				drawText("Verify Bill", vx-scaleX(1), qrY+qrSizeY+scaleY(0.5), vx+qrSizeX+scaleX(1), curY+bankBoxH-scaleY(0.5), fDecl, colorBlack, DT_CENTER|DT_SINGLELINE|DT_NOPREFIX)
-			}
 			if upiImg != nil {
-				ux := right - scaleX(42)
-				if verifyImg == nil {
-					ux = right - scaleX(20)
-				}
+				ux := right - scaleX(20)
 				drawImageGDI(hdc, upiImg, ux, qrY, qrSizeX, qrSizeY)
-				drawText(fmt.Sprintf("Pay ₹%.0f", bill.GrandTotal), ux-scaleX(2), qrY+qrSizeY+scaleY(0.5), ux+qrSizeX+scaleX(2), qrY+qrSizeY+scaleY(3.8), fDecl, colorDarkGreen, DT_CENTER|DT_SINGLELINE|DT_NOPREFIX)
-				drawText(upiID, ux-scaleX(4), qrY+qrSizeY+scaleY(3.5), ux+qrSizeX+scaleX(4), curY+bankBoxH, fDecl, colorDarkGray, DT_CENTER|DT_SINGLELINE|DT_NOPREFIX)
+				drawText(fmt.Sprintf("Pay ₹%.0f", bill.GrandTotal), ux-scaleX(2), qrY+qrSizeY+scaleY(0.8), ux+qrSizeX+scaleX(2), curY+bankBoxH-scaleY(0.5), fDecl, colorDarkGreen, DT_CENTER|DT_SINGLELINE|DT_NOPREFIX)
 			}
 
 			curY += bankBoxH + scaleY(4)
@@ -1414,11 +1472,37 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 	}
 
 	// 6. Signatures & Declaration Block
+	drawAuthSign := func(lineX1, lineX2, lineY, maxH int32) {
+		if s == nil || strings.TrimSpace(s.AuthorisedSign) == "" {
+			return
+		}
+		im := decodeLogoImage(s.AuthorisedSign)
+		if im == nil {
+			return
+		}
+		b := im.Bounds()
+		iw, ih := float64(b.Dx()), float64(b.Dy())
+		if iw <= 0 || ih <= 0 {
+			return
+		}
+		maxW := float64(lineX2 - lineX1 - scaleX(8))
+		scale := maxW / iw
+		if sH := float64(maxH) / ih; sH < scale {
+			scale = sH
+		}
+		dw := int32(iw * scale)
+		dh := int32(ih * scale)
+		dx := lineX1 + ((lineX2 - lineX1) - dw) / 2
+		dy := lineY - dh - scaleY(0.8)
+		drawImageGDI(hdc, im, dx, dy, dw, dh)
+	}
+
 	if isHalf {
 		sigY := targetEndY - scaleY(13.5*vMult)
 		drawLine(left+scaleX(5), sigY, left+scaleX(55), sigY, hPenBorder)
 		drawText("Customer Signature", left+scaleX(5), sigY+scaleY(1.2*vMult), left+scaleX(55), sigY+scaleY(5.5*vMult), fSign, colorBlack, DT_CENTER|DT_NOPREFIX)
 
+		drawAuthSign(right-scaleX(65), right-scaleX(5), sigY, scaleY(9.5*vMult))
 		drawLine(right-scaleX(65), sigY, right-scaleX(5), sigY, hPenBorder)
 		drawText("For "+companyName, right-scaleX(65), sigY+scaleY(1.2*vMult), right-scaleX(5), sigY+scaleY(5.5*vMult), fSign, colorBlack, DT_CENTER|DT_NOPREFIX)
 		drawText("(Authorised Signatory)", right-scaleX(65), sigY+scaleY(5.5*vMult), right-scaleX(5), sigY+scaleY(9.5*vMult), fDecl, colorDarkGray, DT_CENTER|DT_NOPREFIX)
@@ -1426,9 +1510,13 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 		declY := targetEndY - scaleY(4.5*vMult)
 		drawText("Declaration: We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.", left, declY, right, declY+scaleY(4.5*vMult), fDecl, colorDarkGray, DT_LEFT|DT_NOPREFIX)
 	} else {
+		if s != nil && strings.TrimSpace(s.AuthorisedSign) != "" {
+			curY += scaleY(10 * vMult)
+		}
 		drawLine(left+scaleX(5), curY, left+scaleX(55), curY, hPenBorder)
 		drawText("Customer Signature", left+scaleX(5), curY+scaleY(1.5*vMult), left+scaleX(55), curY+scaleY(6*vMult), fSign, colorBlack, DT_CENTER|DT_NOPREFIX)
 
+		drawAuthSign(right-scaleX(65), right-scaleX(5), curY, scaleY(11*vMult))
 		drawLine(right-scaleX(65), curY, right-scaleX(5), curY, hPenBorder)
 		drawText("For "+companyName, right-scaleX(65), curY+scaleY(1.5*vMult), right-scaleX(5), curY+scaleY(6*vMult), fSign, colorBlack, DT_CENTER|DT_NOPREFIX)
 		drawText("(Authorised Signatory)", right-scaleX(65), curY+scaleY(6.5*vMult), right-scaleX(5), curY+scaleY(11*vMult), fDecl, colorDarkGray, DT_CENTER|DT_NOPREFIX)
@@ -1436,6 +1524,47 @@ func drawSingleInvoiceA4GDI(hdc uintptr, bill *db.Bill, s *db.Settings, startYmm
 		curY += scaleY(13 * vMult)
 		drawText("Declaration: We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.", left, curY, right, curY+scaleY(5*vMult), fDecl, colorDarkGray, DT_LEFT|DT_NOPREFIX)
 	}
+}
+
+// wrapReceiptText wraps text cleanly into lines of at most maxChars runes,
+// splitting long words only when a single word exceeds maxChars.
+func wrapReceiptText(text string, maxChars int) []string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return []string{"-"}
+	}
+	if maxChars <= 0 {
+		return []string{text}
+	}
+	words := strings.Fields(text)
+	var lines []string
+	cur := ""
+	for _, w := range words {
+		wRunes := []rune(w)
+		if cur == "" {
+			for len(wRunes) > maxChars {
+				lines = append(lines, string(wRunes[:maxChars]))
+				wRunes = wRunes[maxChars:]
+			}
+			cur = string(wRunes)
+			continue
+		}
+		if len([]rune(cur))+1+len(wRunes) <= maxChars {
+			cur += " " + w
+		} else {
+			lines = append(lines, cur)
+			cur = ""
+			for len(wRunes) > maxChars {
+				lines = append(lines, string(wRunes[:maxChars]))
+				wRunes = wRunes[maxChars:]
+			}
+			cur = string(wRunes)
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
 }
 
 // drawReceipt80mmGDI renders the exact 80mm thermal receipt template (bill1) using vector GDI
@@ -1458,31 +1587,31 @@ func drawReceipt80mmGDI(hdc uintptr, bill *db.Bill, s *db.Settings) {
 
 	hPenDashed := createPen(PS_DASH, 1, colorBlack)
 
-	companyName := "VANUR FARMER PRODUCER COMPANY LIMITED"
+	companyName := "FARMER PRODUCER COMPANY"
 	if s != nil && s.CompanyName != "" {
 		companyName = strings.ToUpper(s.CompanyName)
 	}
-	brandEn := "Siraazhi"
+	brandEn := ""
 	if s != nil && s.BrandEn != "" {
 		brandEn = s.BrandEn
 	}
-	brandTa := "சீராழி"
+	brandTa := ""
 	if s != nil && s.BrandTa != "" && !strings.Contains(s.BrandTa, "?") && !strings.Contains(s.BrandTa, "à®") && !strings.Contains(s.BrandTa, "à¯") {
 		brandTa = s.BrandTa
 	}
-	tagline := "Pure Traditional Marachekku Oils"
+	tagline := ""
 	if s != nil && s.Tagline != "" {
 		tagline = s.Tagline
 	}
-	address := "Thailapuram Village, Vanur, Villupuram, Tamil Nadu"
+	address := ""
 	if s != nil && s.Address != "" {
 		address = s.Address
 	}
-	phone := "9876543210"
+	phone := ""
 	if s != nil && s.Phone != "" {
 		phone = s.Phone
 	}
-	fssai := "12423031000494"
+	fssai := ""
 	if s != nil && s.Fssai != "" {
 		fssai = s.Fssai
 	}
@@ -1507,21 +1636,40 @@ func drawReceipt80mmGDI(hdc uintptr, bill *db.Bill, s *db.Settings) {
 	// 1. Header
 	drawText(companyName, left, curY, right, curY+scaleY(4.5), fTitle80, colorBlack, DT_CENTER|DT_NOPREFIX)
 	curY += scaleY(4.8)
-	drawText(fmt.Sprintf("%s (%s)", brandEn, brandTa), left, curY, right, curY+scaleY(5.5), fBrand80, colorBlack, DT_CENTER|DT_NOPREFIX)
-	curY += scaleY(5.5)
-	drawText(tagline, left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_CENTER|DT_NOPREFIX)
-	curY += scaleY(4)
-	drawText(address, left, curY, right, curY+scaleY(4), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
-	curY += scaleY(4)
-	drawText(fmt.Sprintf("Ph: %s | FSSAI: %s", phone, fssai), left, curY, right, curY+scaleY(4), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
-	curY += scaleY(4)
-
-	companyGstin := "33AAJCV1242R1ZY"
-	if s != nil && s.Gstin != "" {
-		companyGstin = s.Gstin
+	if brandEn != "" || brandTa != "" {
+		brandLine := brandEn
+		if brandEn != "" && brandTa != "" {
+			brandLine = fmt.Sprintf("%s (%s)", brandEn, brandTa)
+		} else if brandTa != "" {
+			brandLine = brandTa
+		}
+		drawText(brandLine, left, curY, right, curY+scaleY(5.5), fBrand80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(5.5)
 	}
-	drawText("GSTIN: "+companyGstin, left, curY, right, curY+scaleY(4), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
-	curY += scaleY(4)
+	if tagline != "" {
+		drawText(tagline, left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4)
+	}
+	if address != "" {
+		drawText(address, left, curY, right, curY+scaleY(4), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4)
+	}
+	if phone != "" || fssai != "" {
+		var metaParts []string
+		if phone != "" {
+			metaParts = append(metaParts, "Ph: "+phone)
+		}
+		if fssai != "" {
+			metaParts = append(metaParts, "FSSAI: "+fssai)
+		}
+		drawText(strings.Join(metaParts, " | "), left, curY, right, curY+scaleY(4), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4)
+	}
+
+	if s != nil && strings.TrimSpace(s.Gstin) != "" {
+		drawText("GSTIN: "+strings.TrimSpace(s.Gstin), left, curY, right, curY+scaleY(4), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4)
+	}
 
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
@@ -1549,45 +1697,92 @@ func drawReceipt80mmGDI(hdc uintptr, bill *db.Bill, s *db.Settings) {
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
 
-	// 2. Items Table
-	drawText("HSN", left, curY, left+scaleX(20), curY+scaleY(4), fBold80, colorBlack, DT_LEFT|DT_NOPREFIX)
-	drawText("Qty", left+scaleX(20), curY, left+scaleX(36), curY+scaleY(4), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
-	drawText("Rate", left+scaleX(36), curY, left+scaleX(53), curY+scaleY(4), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
-	drawText("Amt", left+scaleX(53), curY, right, curY+scaleY(4), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	// 2. Items Table (Item | Qty | Rate | Amt — single-language wrapped in col 1)
+	colItemR := left + scaleX(39)
+	colQtyL := colItemR + scaleX(0.8)
+	colQtyR := left + scaleX(47)
+	colRateL := colQtyR + scaleX(0.8)
+	colRateR := left + scaleX(59)
+	colAmtL := colRateR + scaleX(0.8)
+
+	drawText("Item", left, curY, colItemR, curY+scaleY(4), fBold80, colorBlack, DT_LEFT|DT_NOPREFIX)
+	drawText("Qty", colQtyL, curY, colQtyR, curY+scaleY(4), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
+	drawText("Rate", colRateL, curY, colRateR, curY+scaleY(4), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	drawText("Amt", colAmtL, curY, right, curY+scaleY(4), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
 	curY += scaleY(4.5)
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
 
 	for _, it := range bill.Items {
-		itemTitle := it.NameEn
-		if it.NameTa != "" {
-			itemTitle += " (" + it.NameTa + ")"
+		itemTitle := strings.TrimSpace(it.NameEn)
+		if itemTitle == "" {
+			itemTitle = strings.TrimSpace(it.NameTa)
 		}
-		drawText(itemTitle, left, curY, right, curY+scaleY(4), fBold80, colorBlack, DT_LEFT|DT_NOPREFIX)
-		curY += scaleY(4)
+		if itemTitle == "" {
+			itemTitle = "-"
+		}
+		nameLines := wrapReceiptText(itemTitle, 22)
 
-		drawText(it.HSN, left, curY, left+scaleX(20), curY+scaleY(3.8), fText80, colorBlack, DT_LEFT|DT_NOPREFIX)
-		drawText(fmt.Sprintf("%.0f", it.Qty), left+scaleX(20), curY, left+scaleX(36), curY+scaleY(3.8), fText80, colorBlack, DT_CENTER|DT_NOPREFIX)
-		drawText(fmt.Sprintf("%.2f", it.Price), left+scaleX(36), curY, left+scaleX(53), curY+scaleY(3.8), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
-		drawText(fmt.Sprintf("%.2f", it.Amount), left+scaleX(53), curY, right, curY+scaleY(3.8), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
-		curY += scaleY(4.5)
+		rowTopY := curY
+		drawText(fmt.Sprintf("%.0f", it.Qty), colQtyL, rowTopY, colQtyR, rowTopY+scaleY(3.8), fText80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		drawText(fmt.Sprintf("%.2f", it.Price), colRateL, rowTopY, colRateR, rowTopY+scaleY(3.8), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+		drawText(fmt.Sprintf("%.2f", it.Amount), colAmtL, rowTopY, right, rowTopY+scaleY(3.8), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+
+		for _, nl := range nameLines {
+			drawText(nl, left, curY, colItemR, curY+scaleY(3.6), fBold80, colorBlack, DT_LEFT|DT_NOPREFIX)
+			curY += scaleY(3.6)
+		}
+		if strings.TrimSpace(it.HSN) != "" {
+			drawText("HSN: "+strings.TrimSpace(it.HSN), left, curY, colItemR, curY+scaleY(3.1), fSub80, colorDarkGray, DT_LEFT|DT_NOPREFIX)
+			curY += scaleY(3.2)
+		}
+		if curY < rowTopY+scaleY(4.2) {
+			curY = rowTopY + scaleY(4.2)
+		}
+		curY += scaleY(1.0)
 	}
 
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
 
-	// 3. Totals Block
-	drawText(fmt.Sprintf("Subtotal: %.2f", bill.Subtotal), left, curY, right, curY+scaleY(4), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+	// 3. Totals & GST Block (matching A4 order: Sub Total -> Taxable -> SGST/CGST -> GRAND TOTAL)
+	drawText(fmt.Sprintf("Sub Total: ₹%.2f", bill.Subtotal), left, curY, right, curY+scaleY(4), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
 	curY += scaleY(4.2)
 	if bill.Discount > 0 {
-		drawText(fmt.Sprintf("Discount: -%.2f", bill.Discount), left, curY, right, curY+scaleY(4), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+		drawText(fmt.Sprintf("Discount: -₹%.2f", bill.Discount), left, curY, right, curY+scaleY(4), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
 		curY += scaleY(4.2)
+	}
+	if bill.GSTOn {
+		drawText(fmt.Sprintf("Taxable Amount: ₹%.2f", bill.Taxable), left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+		curY += scaleY(4.0)
+		if bill.IGST > 0 {
+			drawText(fmt.Sprintf("Add : IGST: ₹%.2f", bill.IGST), left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+			curY += scaleY(4.0)
+		} else {
+			drawText(fmt.Sprintf("Add : SGST: ₹%.2f", bill.SGST), left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+			curY += scaleY(4.0)
+			drawText(fmt.Sprintf("Add : CGST: ₹%.2f", bill.CGST), left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_RIGHT|DT_NOPREFIX)
+			curY += scaleY(4.0)
+		}
 	}
 
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
 	drawText(fmt.Sprintf("GRAND TOTAL: ₹%.2f", bill.GrandTotal), left, curY, right, curY+scaleY(5.5), fTotal80, colorBlack, DT_CENTER|DT_NOPREFIX)
 	curY += scaleY(5.8)
+	save80 := 0.0
+	for _, it := range bill.Items {
+		if it.MRP > it.Price && it.MRP > 0 {
+			save80 += (it.MRP - it.Price) * it.Qty
+		}
+	}
+	if bill.Discount > 0 {
+		save80 += bill.Discount
+	}
+	if save80 > 0.005 {
+		drawText(fmt.Sprintf("You Saved ₹%.2f on MRP Today!", save80), left, curY, right, curY+scaleY(4.0), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4.2)
+	}
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
 
@@ -1601,48 +1796,25 @@ func drawReceipt80mmGDI(hdc uintptr, bill *db.Bill, s *db.Settings) {
 	if !bill.GSTOn {
 		drawText("*** RETAIL CASH MEMO (NO TAX) ***", left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_CENTER|DT_NOPREFIX)
 		curY += scaleY(4)
-	} else {
-		drawText(fmt.Sprintf("Taxable: ₹%.2f | Total GST (incl.): ₹%.2f", bill.Taxable, bill.GSTAmt), left, curY, right, curY+scaleY(3.8), fSub80, colorBlack, DT_RIGHT|DT_NOPREFIX)
-		curY += scaleY(4)
 	}
 
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(3)
 
-	// UPI & Verify QR Codes on 80mm GDI Receipt
-	upiPayload, verifyPayload, upiID := buildBillQRPayloads(bill, s)
-	upiImg := generateQRImage(upiPayload, 180)
-	verifyImg := generateQRImage(verifyPayload, 180)
-	if upiImg != nil || verifyImg != nil {
-		qrW := scaleX(18)
-		qrH := scaleY(18)
-		if upiImg != nil && verifyImg != nil {
-			ux := left + scaleX(9)
-			vx := right - scaleX(27)
-			drawText(fmt.Sprintf("Pay ₹%.0f", bill.GrandTotal), ux-scaleX(2), curY, ux+qrW+scaleX(2), curY+scaleY(3.5), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
-			drawText("Verify Bill", vx-scaleX(2), curY, vx+qrW+scaleX(2), curY+scaleY(3.5), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
-			curY += scaleY(3.8)
-			drawImageGDI(hdc, upiImg, ux, curY, qrW, qrH)
-			drawImageGDI(hdc, verifyImg, vx, curY, qrW, qrH)
-			curY += qrH + scaleY(1)
-			drawText(upiID, ux-scaleX(4), curY, ux+qrW+scaleX(4), curY+scaleY(3.5), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
-			drawText("Bill & Items", vx-scaleX(4), curY, vx+qrW+scaleX(4), curY+scaleY(3.5), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
-			curY += scaleY(4.5)
-		} else {
-			singleImg := upiImg
-			label := fmt.Sprintf("Pay ₹%.0f (%s)", bill.GrandTotal, upiID)
-			if singleImg == nil {
-				singleImg = verifyImg
-				label = "Verify Bill & Items"
-			}
+	// UPI Payment QR Code on 80mm GDI Receipt
+	if s != nil && s.ShowUpiQR {
+		upiPayload, _, _ := buildBillQRPayloads(bill, s)
+		if upiImg := generateQRImage(upiPayload, 180); upiImg != nil {
+			qrW := scaleX(18)
+			qrH := scaleY(18)
 			sx := left + (receiptW-qrW)/2
-			drawText(label, left, curY, right, curY+scaleY(3.5), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
+			drawText(fmt.Sprintf("Scan to Pay ₹%.0f", bill.GrandTotal), left, curY, right, curY+scaleY(3.5), fBold80, colorBlack, DT_CENTER|DT_NOPREFIX)
 			curY += scaleY(3.8)
-			drawImageGDI(hdc, singleImg, sx, curY, qrW, qrH)
+			drawImageGDI(hdc, upiImg, sx, curY, qrW, qrH)
 			curY += qrH + scaleY(2)
+			drawLine(left, curY, right, curY, hPenDashed)
+			curY += scaleY(3)
 		}
-		drawLine(left, curY, right, curY, hPenDashed)
-		curY += scaleY(3)
 	}
 
 	// 4. Footer
@@ -1685,7 +1857,7 @@ func drawTestSlipA4GDI(hdc uintptr, printerName, orientation, colorMode string, 
 	hBrushHeader := createBrush(colorLightGray)
 	hBrushBlack := createBrush(colorBlack)
 
-	companyName := "VANUR FARMER PRODUCER COMPANY LIMITED"
+	companyName := "FARMER PRODUCER COMPANY"
 	if s != nil && s.CompanyName != "" {
 		companyName = strings.ToUpper(s.CompanyName)
 	}
@@ -1702,12 +1874,23 @@ func drawTestSlipA4GDI(hdc uintptr, printerName, orientation, colorMode string, 
 	drawText("HARDWARE VERIFICATION TEST", right-badgeW, curY, right, curY+badgeH, fBadge, colorWhite, DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
 
 	curY += scaleY(6.5)
-	drawText("Siraazhi (சீராழி) — Pure Traditional Marachekku Oils", left, curY, left+scaleX(120), curY+scaleY(5), fBrand, colorDarkGreen, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
+	brandTest := "Farm2Bill POS"
+	if s != nil && s.BrandEn != "" {
+		brandTest = s.BrandEn
+		if s.Tagline != "" {
+			brandTest += " — " + s.Tagline
+		}
+	}
+	drawText(brandTest, left, curY, left+scaleX(120), curY+scaleY(5), fBrand, colorDarkGreen, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
 	curY += scaleY(5)
-	drawText("Thailapuram Village, Vanur, Villupuram, Tamil Nadu", left, curY, left+scaleX(120), curY+scaleY(4.5), fSub, colorDarkGray, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
-	curY += scaleY(4.5)
-	drawText("Phone: 9876543210 | FSSAI Lic. No: 12423031000494", left, curY, left+scaleX(120), curY+scaleY(4.5), fSub, colorBlack, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
-	curY += scaleY(5)
+	if s != nil && s.Address != "" {
+		drawText(s.Address, left, curY, left+scaleX(120), curY+scaleY(4.5), fSub, colorDarkGray, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
+		curY += scaleY(4.5)
+	}
+	if s != nil && (s.Phone != "" || s.Fssai != "") {
+		drawText(fmt.Sprintf("Phone: %s | FSSAI Lic. No: %s", s.Phone, s.Fssai), left, curY, left+scaleX(120), curY+scaleY(4.5), fSub, colorBlack, DT_LEFT|DT_SINGLELINE|DT_NOPREFIX)
+		curY += scaleY(5)
+	}
 
 	drawLine(left, curY, right, curY, hPenThick)
 	curY += scaleY(4)
@@ -1778,7 +1961,7 @@ func drawTestSlip80mmGDI(hdc uintptr, printerName string, s *db.Settings) {
 
 	hPenDashed := createPen(PS_DASH, 1, colorBlack)
 
-	companyName := "VANUR FARMER PRODUCER COMPANY LIMITED"
+	companyName := "FARMER PRODUCER COMPANY"
 	if s != nil && s.CompanyName != "" {
 		companyName = strings.ToUpper(s.CompanyName)
 	}
@@ -1794,14 +1977,24 @@ func drawTestSlip80mmGDI(hdc uintptr, printerName string, s *db.Settings) {
 	// Header
 	drawText(companyName, left, curY, right, curY+scaleY(4.5), fTitle80, colorBlack, DT_CENTER|DT_NOPREFIX)
 	curY += scaleY(4.8)
-	drawText("Siraazhi (சீராழி)", left, curY, right, curY+scaleY(5.5), fBrand80, colorBlack, DT_CENTER|DT_NOPREFIX)
+	brand80 := "Farm2Bill"
+	if s != nil && s.BrandEn != "" {
+		brand80 = s.BrandEn
+	}
+	drawText(brand80, left, curY, right, curY+scaleY(5.5), fBrand80, colorBlack, DT_CENTER|DT_NOPREFIX)
 	curY += scaleY(5.5)
-	drawText("Pure Traditional Marachekku Oils", left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_CENTER|DT_NOPREFIX)
-	curY += scaleY(4)
-	drawText("Thailapuram Village, Vanur, Villupuram, Tamil Nadu", left, curY, right, curY+scaleY(4), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
-	curY += scaleY(4)
-	drawText("Ph: 9876543210 | FSSAI: 12423031000494", left, curY, right, curY+scaleY(4), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
-	curY += scaleY(4)
+	if s != nil && s.Tagline != "" {
+		drawText(s.Tagline, left, curY, right, curY+scaleY(4), fSub80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4)
+	}
+	if s != nil && s.Address != "" {
+		drawText(s.Address, left, curY, right, curY+scaleY(4), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4)
+	}
+	if s != nil && (s.Phone != "" || s.Fssai != "") {
+		drawText(fmt.Sprintf("Ph: %s | FSSAI: %s", s.Phone, s.Fssai), left, curY, right, curY+scaleY(4), fSub80, colorDarkGray, DT_CENTER|DT_NOPREFIX)
+		curY += scaleY(4)
+	}
 
 	drawLine(left, curY, right, curY, hPenDashed)
 	curY += scaleY(2)
@@ -1889,6 +2082,17 @@ func decodeLogoImage(src string) image.Image {
 			return nil
 		}
 		raw = decoded
+	} else if strings.HasPrefix(src, "/logos/") {
+		cleanRel := strings.TrimPrefix(src, "/")
+		if idx := strings.Index(cleanRel, "?"); idx != -1 {
+			cleanRel = cleanRel[:idx]
+		}
+		filePath := filepath.Join(db.LogosDir(), filepath.Base(cleanRel))
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return nil
+		}
+		raw = data
 	} else {
 		rel := strings.TrimPrefix(src, "/")
 		data, err := web.ReadStaticAsset(rel)
@@ -1992,7 +2196,7 @@ func drawImageGDI(hdc uintptr, img image.Image, dstX, dstY, dstW, dstH int32) {
 }
 
 func drawStoreLogosGDI(hdc uintptr, s *db.Settings, boxX, boxY, boxW, boxH int32) {
-	primarySrc := "/assets/vfpcl-logo.jpg"
+	primarySrc := ""
 	secondarySrc := ""
 	if s != nil {
 		if s.LogoPrimary != "" {
@@ -2000,11 +2204,7 @@ func drawStoreLogosGDI(hdc uintptr, s *db.Settings, boxX, boxY, boxW, boxH int32
 			secondarySrc = s.LogoSecondary
 		} else if s.LogoSecondary != "" {
 			secondarySrc = s.LogoSecondary
-		} else {
-			secondarySrc = "/assets/siraazhi-logo.jpg"
 		}
-	} else {
-		secondarySrc = "/assets/siraazhi-logo.jpg"
 	}
 
 	var imgs []image.Image
@@ -2058,9 +2258,9 @@ func drawStoreLogosGDI(hdc uintptr, s *db.Settings, boxX, boxY, boxW, boxH int32
 }
 
 func buildBillQRPayloads(bill *db.Bill, s *db.Settings) (upiPayload string, verifyPayload string, upiID string) {
-	upiID = "vanurfpcl@fbl"
-	payeeName := "Siraazhi"
-	brandEn := "Siraazhi"
+	upiID = ""
+	payeeName := "FPO Store"
+	brandEn := "FPO Store"
 	companyGstin := ""
 	if s != nil {
 		if strings.TrimSpace(s.UpiID) != "" {

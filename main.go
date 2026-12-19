@@ -1,8 +1,8 @@
 /* ==========================================================================
-   Siraazhi Pro POS — Main Application Entrypoint & Native Windows Window Mode
+   Farm2Bill — Main Application Entrypoint & Native Windows Window Mode
    
    WHAT IT IS:
-     The central controller of the Siraazhi Pro POS executable:
+     The central controller of the Farm2Bill executable:
      - Parses command-line flags (-port, -headless, -db).
      - Initializes the embedded SQLite database engine (zero CGO, zero DLLs).
      - Binds the complete REST API and static embedded web assets.
@@ -42,9 +42,9 @@ import (
 	"syscall"
 	"time"
 
-	"siraazhi-pos/db"
-	"siraazhi-pos/handlers"
-	"siraazhi-pos/web"
+	"farm2bill/db"
+	"farm2bill/handlers"
+	"farm2bill/web"
 )
 
 func isServerRunning(port int) bool {
@@ -94,7 +94,7 @@ func main() {
 	}
 
 	fmt.Println("==================================================================")
-	fmt.Println("  Siraazhi Pro POS — Vanur Farmer Producer Company Limited")
+	fmt.Println("  Farm2Bill — Farmer Producer Company Billing & Inventory Suite")
 	fmt.Println("  Enterprise Billing, Multi-Printer, Inventory & GST Suite")
 	fmt.Println("==================================================================")
 	fmt.Printf(" [Database] Loading SQLite: %s\n", actualDBPath)
@@ -125,6 +125,8 @@ func main() {
 
 	// REST API Endpoints
 	mux.HandleFunc("/api/products", handlers.HandleProducts)
+	mux.HandleFunc("/api/products/import", handlers.HandleProductsImportCSV)
+	mux.HandleFunc("/api/products/clear-sample", handlers.HandleProductsClearSample)
 	mux.HandleFunc("/api/products/", handlers.HandleProductByID)
 	mux.HandleFunc("/api/products/barcode/", handlers.HandleProductByBarcode)
 
@@ -165,6 +167,7 @@ func main() {
 	mux.HandleFunc("/api/backup", handlers.HandleBackup)
 	mux.HandleFunc("/api/backup/now", handlers.HandleBackupNow)
 	mux.HandleFunc("/api/restore", handlers.HandleRestore)
+	mux.HandleFunc("/api/restore-db", handlers.HandleRestoreDB)
 	mux.HandleFunc("/api/system/checkpoint", func(w http.ResponseWriter, r *http.Request) {
 		if err := db.CheckpointDB(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -182,6 +185,14 @@ func main() {
 	mux.HandleFunc("/api/printers/test", handlers.HandlePrinterTest)
 	mux.HandleFunc("/api/print-direct", handlers.HandlePrintDirect)
 	mux.HandleFunc("/api/autostart", handlers.HandleAutoStart)
+	mux.HandleFunc("/api/diagnostics", handlers.HandleDiagnostics)
+
+	// Serve uploaded company logos (primarylogo.png, secondarylogo.png) from persistent data/logos/
+	logoFS := http.StripPrefix("/logos/", http.FileServer(http.Dir(db.LogosDir())))
+	mux.HandleFunc("/logos/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		logoFS.ServeHTTP(w, r)
+	})
 
 	// Embedded static web frontend (//go:embed static/*)
 	mux.Handle("/", web.Handler())
@@ -225,7 +236,10 @@ func main() {
 	}
 	fmt.Println("==================================================================")
 
-	// 6. Automatically open dedicated Native Desktop Window on host PC if not running headless
+	// 6. Start Windows System Tray icon (stays active even when UI window is closed)
+	startSystemTray(execDir, localURL, *port)
+
+	// 7. Automatically open dedicated Native Desktop Window on host PC if not running headless
 	if !*headless {
 		go func() {
 			time.Sleep(600 * time.Millisecond)
@@ -293,16 +307,15 @@ func openNativeAppWindow(url string) {
 	_ = cmd.Start()
 }
 
-// resolveCanonicalDatabasePath returns the persistent SQLite database path for Siraazhi Pro POS.
-// It prioritizes %ProgramData%\SiraazhiPOS\data\pos.db as the single machine-wide canonical database.
-// If legacy or secondary databases exist in %APPDATA% or local execution directory, it automatically
-// migrates and unifies them into the canonical path so no bills or products are ever lost.
+// resolveCanonicalDatabasePath returns the persistent SQLite database path for Farm2Bill.
+// It prioritizes %ProgramData%\Farm2Bill\data\pos.db as the single machine-wide canonical database.
+// If legacy Farm2Bill or local databases exist, it automatically migrates them into the canonical path.
 func resolveCanonicalDatabasePath(execDir string) string {
 	programData := os.Getenv("ProgramData")
 	if programData == "" {
 		programData = `C:\ProgramData`
 	}
-	canonicalDir := filepath.Join(programData, "SiraazhiPOS", "data")
+	canonicalDir := filepath.Join(programData, "Farm2Bill", "data")
 	canonicalDB := filepath.Join(canonicalDir, "pos.db")
 	_ = os.MkdirAll(canonicalDir, 0755)
 
@@ -312,9 +325,14 @@ func resolveCanonicalDatabasePath(execDir string) string {
 	}
 
 	appData := os.Getenv("APPDATA")
-	candidates := []string{}
+	candidates := []string{
+		filepath.Join(programData, "Farm2Bill", "data", "pos.db"),
+	}
 	if appData != "" {
-		candidates = append(candidates, filepath.Join(appData, "SiraazhiPOS", "data", "pos.db"))
+		candidates = append(candidates,
+			filepath.Join(appData, "Farm2Bill", "data", "pos.db"),
+			filepath.Join(appData, "Farm2Bill", "data", "pos.db"),
+		)
 	}
 	candidates = append(candidates, filepath.Join(execDir, "data", "pos.db"))
 

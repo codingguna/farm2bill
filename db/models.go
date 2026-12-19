@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Package db — Data Models & Schemas for Siraazhi Pro POS
+   Package db — Data Models & Schemas for Farm2Bill
 
    WHAT IT IS:
      This file defines the domain models and JSON transfer structures for:
@@ -33,6 +33,7 @@ type Settings struct {
 	Tagline        string   `json:"tagline"`
 	Address        string   `json:"address"`
 	Phone          string   `json:"phone"`
+	Email          string   `json:"email"`
 	Fssai          string   `json:"fssai"`
 	Gstin          string   `json:"gstin"`
 	GstDefaultOn   bool     `json:"gstDefaultOn"`
@@ -47,16 +48,19 @@ type Settings struct {
 	MasterPin      string   `json:"masterPin"`      // Resettable Master Admin PIN (default "1234")
 
 	// Store Branding Logos (Base64 data URL or relative URL path)
-	LogoPrimary   string `json:"logoPrimary"`   // Primary Company Logo (Single default)
-	LogoSecondary string `json:"logoSecondary"` // Optional Secondary Brand Logo
+	LogoPrimary    string `json:"logoPrimary"`    // Primary Company Logo (Single default)
+	LogoSecondary  string `json:"logoSecondary"`  // Optional Secondary Brand Logo
+	AuthorisedSign string `json:"authorisedSign"` // Optional Authorised Signatory signature image for A4 bills
 
 	// Bank Account Details (Printed on A4 Wholesale Invoices & PDFs)
 	BankName       string `json:"bankName"`
 	BankAccountNo  string `json:"bankAccountNo"`
 	BankIFSC       string `json:"bankIfsc"`
 	BankBranch     string `json:"bankBranch"`
-	BankHolderName string `json:"bankHolderName"`
-	UpiID          string `json:"upiId"`
+	BankHolderName  string `json:"bankHolderName"`
+	UpiID           string `json:"upiId"`
+	ShowBankDetails bool   `json:"showBankDetails"`
+	ShowUpiQR       bool   `json:"showUpiQr"`
 
 	// Secondary / External Backup Destination (e.g., D:\Backups, USB drive, OneDrive/Google Drive sync folder)
 	SecondaryBackupDir string `json:"secondaryBackupDir"`
@@ -87,6 +91,9 @@ type Settings struct {
 	// Windows Boot Auto-Startup
 	AutoStartup     bool   `json:"autoStartup"`     // Automatically start on Windows boot
 	AutoStartupMode string `json:"autoStartupMode"` // "window" (default) or "headless"
+
+	// Multi-FPO Onboarding
+	OnboardingCompleted bool `json:"onboardingCompleted"` // True once first-run FPO setup wizard is completed
 }
 
 // Product represents an individual inventory SKU in the store catalog.
@@ -193,6 +200,7 @@ type BillItem struct {
 	Barcode    string  `json:"barcode"`
 	Qty        float64 `json:"qty"`
 	Price      float64 `json:"price"`
+	MRP        float64 `json:"mrp"`
 	GSTPct     float64 `json:"gstPct"`
 	Amount     float64 `json:"amount"`
 	GSTPortion float64 `json:"gstPortion"`

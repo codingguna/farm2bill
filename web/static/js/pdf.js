@@ -1,5 +1,5 @@
 ﻿/* ==========================================================================
-   Siraazhi Pro POS â€” Vector PDF Export Engine
+   Farm2Bill â€” Vector PDF Export Engine
    
    WHAT IT IS:
      Client-side PDF generation engine that creates pristine vector-sharp
@@ -684,7 +684,7 @@ const PDFEngine = {
           <button class="pdf-btn" style="background:#555;" onclick="window.close()">âœ• Close</button>
         </div>
         <div class="header">
-          <h2>${this.esc(s.companyName || 'VANUR FARMER PRODUCER COMPANY LIMITED')}</h2>
+          <h2>${this.esc(s.companyName || 'FARMER PRODUCER COMPANY')}</h2>
           <div>SALES REGISTER REPORT â€¢ Generated: ${new Date().toLocaleString()}</div>
         </div>
         <table>

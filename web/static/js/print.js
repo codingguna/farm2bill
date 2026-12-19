@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Siraazhi Pro POS — Universal Multi-Machine Print Engine
+   Farm2Bill — Universal Multi-Machine Print Engine
    
    WHAT IT IS:
      This module formats and renders invoices for any hardware printer:
@@ -21,25 +21,17 @@
      Bill Object -> Selected Printer Template -> Render to #printContainer -> window.print()
    ========================================================================== */
 
-const SIRAAZHI_LOGO_BASE64 = '/assets/siraazhi-logo.jpg';
-
-const VFPCL_LOGO_BASE64 = '/assets/vfpcl-logo.jpg';
-
 function getStoreLogos(s) {
-  let primary = (s && s.logoPrimary) || VFPCL_LOGO_BASE64;
-  let secondary = (s && s.logoSecondary) || '';
-  if (s && s.logoPrimary && !s.logoSecondary) {
-    secondary = '';
-  } else if (!s || (!s.logoPrimary && !s.logoSecondary)) {
-    secondary = SIRAAZHI_LOGO_BASE64;
-  }
-  return { primary, secondary };
+  return {
+    primary: (s && s.logoPrimary) || '',
+    secondary: (s && s.logoSecondary) || '',
+  };
 }
 const PrintEngine = {
   cleanBrandTa(s) {
     const val = (s && s.brandTa) || '';
     if (!val || val.includes('?') || val.includes('à®') || val.includes('à¯') || /[\u0080-\u00ff]/.test(val)) {
-      return 'சீராழி';
+      return '';
     }
     return val;
   },
@@ -54,7 +46,7 @@ const PrintEngine = {
   buildUpiPayURI(upiId, payeeName, amount, billNo) {
     const cleanPa = String(upiId || '').trim();
     if (!cleanPa || !(amount > 0)) return '';
-    const cleanPn = encodeURIComponent(String(payeeName || 'Siraazhi').trim());
+    const cleanPn = encodeURIComponent(String(payeeName || 'Farm2Bill').trim());
     const cleanTn = encodeURIComponent(String('Bill ' + (billNo || '')).replace(/[\/\\]/g, '-').trim());
     return `upi://pay?pa=${cleanPa}&pn=${cleanPn}&am=${Number(amount).toFixed(2)}&cu=INR&tn=${cleanTn}`;
   },
@@ -152,26 +144,27 @@ const PrintEngine = {
   render80mm(bill, settings) {
     const s = settings || {};
     const cust = (bill && bill.customer) || {};
-    const itemsHtml = (bill.items || []).map(it => `
+    const itemsHtml = (bill.items || []).map(it => {
+      const itemName = (it.nameEn || it.nameTa || '-').trim();
+      const hsnLine = it.hsn ? `<div style="font-size:8.5px; font-weight:normal; color:#333; margin-top:1px;">HSN: ${it.hsn}</div>` : '';
+      return `
       <tr>
-        <td colspan="4" class="bold">${it.nameEn || ''} <span style="font-size:10px;">(${it.nameTa || ''})</span></td>
-      </tr>
-      <tr>
-        <td style="width:25%">${it.hsn || '-'}</td>
-        <td class="center" style="width:25%">${it.qty || 0}</td>
-        <td class="right" style="width:25%">${Number(it.price || 0).toFixed(2)}</td>
-        <td class="right bold" style="width:25%">${Number(it.amount || 0).toFixed(2)}</td>
-      </tr>
-    `).join('');
+        <td class="left item-col" style="width:54%; padding-right:4px; word-break:break-word; overflow-wrap:break-word;">
+          <div class="bold">${itemName}</div>
+          ${hsnLine}
+        </td>
+        <td class="center num-col" style="width:10%; padding-right:2px; white-space:nowrap;">${it.qty || 0}</td>
+        <td class="right num-col" style="width:17%; padding-right:2px; white-space:nowrap;">${Number(it.price || 0).toFixed(2)}</td>
+        <td class="right bold num-col" style="width:19%; white-space:nowrap;">${Number(it.amount || 0).toFixed(2)}</td>
+      </tr>`;
+    }).join('');
 
-    const taxBreakdown = bill.gstOn ? `
-      <div class="dashed-line"></div>
-      <div class="right" style="font-size:10px;">
-        Taxable: ${this.formatINR(bill.taxable)}<br>
-        ${bill.igst > 0 ? `IGST: ${this.formatINR(bill.igst)}<br>` : `CGST (2.5%): ${this.formatINR(bill.cgst)} | SGST (2.5%): ${this.formatINR(bill.sgst)}<br>`}
-        Total GST (incl.): ${this.formatINR(bill.gstAmt)}
-      </div>
-    ` : '<div class="center" style="font-size:10px; margin:2px 0;">*** RETAIL CASH MEMO (NO TAX) ***</div>';
+    const taxLines80 = bill.gstOn ? `
+      <div>Taxable Amount: ${this.formatINR(bill.taxable)}</div>
+      ${bill.igst > 0
+        ? `<div>Add : IGST: ${this.formatINR(bill.igst)}</div>`
+        : `<div>Add : SGST: ${this.formatINR(bill.sgst)}</div><div>Add : CGST: ${this.formatINR(bill.cgst)}</div>`}
+    ` : '';
 
     return `
       <div class="receipt-80mm">
@@ -186,12 +179,12 @@ const PrintEngine = {
         })() +
         `
         <div class="center">
-          <div class="header-title">${s.companyName || 'VANUR FARMER PRODUCER COMPANY LTD'}</div>
-          <div class="header-title brand-title" style="font-size:16px; color:#15803d; font-weight:800; margin-top:2px;">${s.brandEn || 'Siraazhi'} (${this.cleanBrandTa(s)})</div>
-          <div class="header-sub">${s.tagline || 'Pure Traditional chekku Oils'}</div>
-          <div class="header-sub">${s.address || 'Vanur, Villupuram, Tamil Nadu'}</div>
-          <div class="header-sub">Ph: ${s.phone || '-'} | FSSAI: ${s.fssai || '-'}</div>
-          ${(s.gstin || '33AAJCV1242R1ZY') ? `<div class="header-sub bold">GSTIN: ${s.gstin || '33AAJCV1242R1ZY'}</div>` : ''}
+          <div class="header-title">${s.companyName || 'FARMER PRODUCER COMPANY'}</div>
+          ${(s.brandEn || this.cleanBrandTa(s)) ? `<div class="header-title brand-title" style="font-size:16px; color:#15803d; font-weight:800; margin-top:2px;">${s.brandEn || ''}${this.cleanBrandTa(s) ? ` (${this.cleanBrandTa(s)})` : ''}</div>` : ''}
+          ${s.tagline ? `<div class="header-sub">${s.tagline}</div>` : ''}
+          ${s.address ? `<div class="header-sub">${s.address}</div>` : ''}
+          ${(s.phone || s.fssai) ? `<div class="header-sub">${s.phone ? `Ph: ${s.phone}` : ''}${s.phone && s.fssai ? ' | ' : ''}${s.fssai ? `FSSAI: ${s.fssai}` : ''}</div>` : ''}
+          ${s.gstin ? `<div class="header-sub bold">GSTIN: ${s.gstin}</div>` : ''}
           <div class="dashed-line"></div>
           <div class="bold" style="font-size:13px;">${bill.gstOn ? 'TAX INVOICE' : 'CASH RECEIPT'}</div>
         </div>
@@ -206,10 +199,10 @@ const PrintEngine = {
         <table>
           <thead>
             <tr style="border-bottom:1px dashed #000;">
-              <th class="left" style="width:25%">HSN</th>
-              <th class="center" style="width:25%">Qty</th>
-              <th class="right" style="width:25%">Rate</th>
-              <th class="right" style="width:25%">Amt</th>
+              <th class="left" style="width:54%; padding-right:4px;">Item</th>
+              <th class="center" style="width:10%; padding-right:2px;">Qty</th>
+              <th class="right" style="width:17%; padding-right:2px;">Rate</th>
+              <th class="right" style="width:19%;">Amt</th>
             </tr>
           </thead>
           <tbody>
@@ -218,62 +211,46 @@ const PrintEngine = {
         </table>
 
         <div class="dashed-line"></div>
-        <div class="right">
-          <div>Subtotal: ${this.formatINR(bill.subtotal)}</div>
+        <div class="right" style="font-size:11px;">
+          <div>Sub Total: ${this.formatINR(bill.subtotal)}</div>
           ${bill.discount > 0 ? `<div>Discount: -${this.formatINR(bill.discount)}</div>` : ''}
+          ${taxLines80}
         </div>
 
+        <div class="dashed-line"></div>
         <div class="grand-total-box center">
           GRAND TOTAL: ${this.formatINR(bill.grandTotal)}
         </div>
+        ${(() => {
+          let mrpSave = 0;
+          (bill.items || []).forEach(it => {
+            const qty = Number(it.qty) || 0;
+            const net = Number(it.price) || 0;
+            const mrp = Number(it.mrp) > 0 ? Number(it.mrp) : net;
+            if (mrp > net) mrpSave += (mrp - net) * qty;
+          });
+          const totalSave = mrpSave + Math.max(0, Number(bill.discount) || 0);
+          if (totalSave <= 0.005) return '';
+          return `<div class="center" style="font-size:10.5px; font-weight:800; color:#15803d; margin:2px 0 4px 0;">You Saved ${this.formatINR(totalSave)} on MRP Today!</div>`;
+        })()}
 
         <div class="right" style="font-size:11px;">
           Paid: <b>${this.formatINR(bill.paid)}</b> (${this.formatPayMode(bill)}) &nbsp;|&nbsp; Balance: ${this.formatINR(bill.balance)}
         </div>
-
-        ${taxBreakdown}
+        ${!bill.gstOn ? '<div class="center" style="font-size:10px; margin:2px 0;">*** RETAIL CASH MEMO (NO TAX) ***</div>' : ''}
 
         ${(() => {
-          const upiId = ((s && s.upiId) || 'vanurfpcl@fbl').trim();
+          if (s && s.showUpiQr === false) return '';
+          const upiId = ((s && s.upiId) || '').trim();
           const billAmtNum = Number(bill.grandTotal || 0);
-          const upiPayload = this.buildUpiPayURI(upiId, s.companyName || s.brandEn || 'Siraazhi', billAmtNum, bill.billNo);
+          const upiPayload = this.buildUpiPayURI(upiId, s.companyName || s.brandEn || 'FPO Store', billAmtNum, bill.billNo);
           const upiQr = upiPayload ? this.generateQRDataURL(upiPayload) : '';
-
-          const itemList = bill.items || [];
-          let itemLines = [];
-          let charCount = 0;
-          for (let i = 0; i < itemList.length; i++) {
-            const it = itemList[i];
-            const entry = `${it.nameEn || 'Item'} x${it.qty || 0}=${Number(it.amount || 0).toFixed(0)}`;
-            if (charCount + entry.length > 280 && itemLines.length > 0) {
-              itemLines.push(`+${itemList.length - i} more`);
-              break;
-            }
-            itemLines.push(entry);
-            charCount += entry.length + 2;
-          }
-          const itemsSummary = itemLines.length ? `\nItems: ${itemLines.join('; ')}` : '';
-          const verifyPayload = `${s.brandEn || 'Siraazhi'} | Bill:${bill.billNo || ''} | Date:${bill.date || ''} | Cust:${cust.name || 'Walk-in'}${itemsSummary}\nTotal:INR ${billAmtNum.toFixed(2)}${s.gstin ? ' | GSTIN:' + s.gstin : ''}`;
-          const verifyQr = this.generateQRDataURL(verifyPayload);
-
-          if (!upiQr && !verifyQr) return '';
+          if (!upiQr) return '';
           return `
             <div class="dashed-line"></div>
-            <div style="display:flex; justify-content:space-around; align-items:flex-start; margin:5px 0; text-align:center; gap:6px;">
-              ${upiQr ? `
-                <div style="flex:1;">
-                  <div style="font-size:9px; font-weight:bold;">Pay ${this.formatINR(billAmtNum)}</div>
-                  <img src="${upiQr}" alt="UPI QR" style="width:68px; height:68px; display:block; margin:2px auto;" />
-                  <div style="font-size:8px;">${upiId}</div>
-                </div>
-              ` : ''}
-              ${verifyQr ? `
-                <div style="flex:1;">
-                  <div style="font-size:9px; font-weight:bold;">Verify Bill</div>
-                  <img src="${verifyQr}" alt="Verify QR" style="width:68px; height:68px; display:block; margin:2px auto;" />
-                  <div style="font-size:8px;">Bill &amp; Items</div>
-                </div>
-              ` : ''}
+            <div style="margin:5px 0; text-align:center;">
+              <div style="font-size:9px; font-weight:bold;">Scan to Pay ${this.formatINR(billAmtNum)}</div>
+              <img src="${upiQr}" alt="UPI QR" style="width:68px; height:68px; display:block; margin:2px auto;" />
             </div>
           `;
         })()}
@@ -308,8 +285,8 @@ const PrintEngine = {
     return `
       <div class="receipt-58mm">
         <div class="center">
-          <div class="header-title">${s.brandEn || 'Siraazhi'} (${this.cleanBrandTa(s)})</div>
-          <div style="font-size:8px;">${s.companyName || 'VFPC Ltd'}</div>
+          <div class="header-title">${s.brandEn || 'Farm2Bill'} (${this.cleanBrandTa(s)})</div>
+          <div style="font-size:8px;">${s.companyName || 'Farmer Producer Company'}</div>
           <div style="font-size:8px;">FSSAI: ${s.fssai || '-'}</div>
           ${bill.gstOn && s.gstin ? `<div style="font-size:8px;">GSTIN: ${s.gstin}</div>` : ''}
           <div class="dashed-line"></div>
@@ -394,12 +371,14 @@ const PrintEngine = {
     let totalCgstAll = 0;
     let totalSgstAll = 0;
     let totalTaxAll = 0;
+    let totalMrpSavings = 0;
 
     const rows = (bill.items || []).map((it, idx) => {
       const qty = Number(it.qty) || 0;
       const netPrice = Number(it.price) || 0;
       const lineAmt = Number(it.amount) || (qty * netPrice);
       const mrp = Number(it.mrp) > 0 ? Number(it.mrp) : netPrice;
+      if (mrp > netPrice) totalMrpSavings += (mrp - netPrice) * qty;
       const taxRate = Number(it.gstPct !== undefined ? it.gstPct : (s.gstDefaultPct || 5));
 
       // Calculate discount % per unit (MRP - NetPrice)
@@ -497,9 +476,10 @@ const PrintEngine = {
         `;
       }).join('');
     } else {
+      const uniqueHsns = [...new Set((bill.items || []).map(it => String(it.hsn || '').trim()).filter(Boolean))].join(' / ') || '-';
       hsnRowsHtml = `
         <tr>
-          <td class="center">1512 / 1513</td>
+          <td class="center">${uniqueHsns}</td>
           <td class="center">0%</td>
           <td class="right">${this.formatINR(bill.grandTotal)}</td>
           <td class="right">₹0.00</td>
@@ -526,19 +506,19 @@ const PrintEngine = {
           <!-- Header Section: Left/Center Brand, Right Shop Contact -->
           <div class="header-block">
             <div class="header-left">
-              <h1 class="company-name">${s.companyName || 'VANUR FARMER PRODUCER COMPANY LIMITED'}</h1>
+              <h1 class="company-name">${s.companyName || 'FARMER PRODUCER COMPANY'}</h1>
               <div class="brand-line">
-                <span class="brand-en">${s.brandEn || 'Siraazhi'}</span>
-                <span class="brand-ta">(${this.cleanBrandTa(s)})</span>
-                <span class="tagline">— ${s.tagline || 'Pure Traditional Marachekku Oils'}</span>
+                ${s.brandEn ? `<span class="brand-en">${s.brandEn}</span>` : ''}
+                ${this.cleanBrandTa(s) ? `<span class="brand-ta">(${this.cleanBrandTa(s)})</span>` : ''}
+                ${s.tagline ? `<span class="tagline">— ${s.tagline}</span>` : ''}
               </div>
-              <div class="fssai-line">FSSAI Lic. No: <b>${s.fssai || '12423031000494'}</b></div>
+              ${s.fssai ? `<div class="fssai-line">FSSAI Lic. No: <b>${s.fssai}</b></div>` : ''}
             </div>
             <div class="header-right">
-              <div>${s.address || 'Vanur, Villupuram, Tamil Nadu'}</div>
-              <div><b>GSTIN:</b> ${s.gstin || '33AAJCV1242R1ZY'}</div>
-              <div><b>Phone:</b> ${s.phone || '9751680093'}</div>
-              <div><b>Email:</b> ${s.email || 'vanurfpc@gmail.com'}</div>
+              ${s.address ? `<div>${s.address}</div>` : ''}
+              ${s.gstin ? `<div><b>GSTIN:</b> ${s.gstin}</div>` : ''}
+              ${s.phone ? `<div><b>Phone:</b> ${s.phone}</div>` : ''}
+              ${s.email ? `<div><b>Email:</b> ${s.email}</div>` : ''}
             </div>
           </div>
 
@@ -653,30 +633,21 @@ const PrintEngine = {
               <span class="total-val">${this.formatINR(bill.grandTotal)}</span>
             </div>
           </div>
+          ${(() => {
+            const totalSave = totalMrpSavings + Math.max(0, Number(bill.discount) || 0);
+            if (totalSave <= 0.005) return '';
+            return `<div style="text-align:center; font-size:10.5px; font-weight:800; color:#15803d; background:#f0fdf4; border:1px solid #bbf7d0; padding:3px 8px; margin-bottom:4px; border-radius:3px;">You Saved ${this.formatINR(totalSave)} on MRP Today!</div>`;
+          })()}
 
           ${(() => {
-            const hasBank = !!(s.bankName || s.bankAccountNo || s.bankIfsc);
-            const itemList = bill.items || [];
-            let itemLines = [];
-            let charCount = 0;
-            for (let i = 0; i < itemList.length; i++) {
-              const it = itemList[i];
-              const entry = `${it.nameEn || 'Item'} x${it.qty || 0}=${Number(it.amount || 0).toFixed(0)}`;
-              if (charCount + entry.length > 280 && itemLines.length > 0) {
-                itemLines.push(`+${itemList.length - i} more`);
-                break;
-              }
-              itemLines.push(entry);
-              charCount += entry.length + 2;
-            }
-            const itemsSummary = itemLines.length ? `\nItems: ${itemLines.join('; ')}` : '';
-            const qrPayload = `${s.brandEn || 'Siraazhi'} | Bill:${bill.billNo || ''} | Date:${bill.date || ''} | Cust:${cust.name || 'Walk-in'}${itemsSummary}\nTotal:INR ${Number(bill.grandTotal || 0).toFixed(2)}${s.gstin ? ' | GSTIN:' + s.gstin : ''}`;
-            const qrDataUrl = !isHalf ? this.generateQRDataURL(qrPayload) : '';
-            const upiId = ((s && s.upiId) || 'vanurfpcl@fbl').trim();
+            const showBank = !(s && s.showBankDetails === false);
+            const hasBank = showBank && !!(s.bankName || s.bankAccountNo || s.bankIfsc);
+            const showUpiQr = !(s && s.showUpiQr === false);
+            const upiId = ((s && s.upiId) || '').trim();
             const billAmtNum = Number(bill.grandTotal || 0);
-            const upiPayload = this.buildUpiPayURI(upiId, s.companyName || s.brandEn || 'Siraazhi', billAmtNum, bill.billNo);
+            const upiPayload = showUpiQr ? this.buildUpiPayURI(upiId, s.companyName || s.brandEn || 'FPO Store', billAmtNum, bill.billNo) : '';
             const upiQrDataUrl = (!isHalf && upiPayload) ? this.generateQRDataURL(upiPayload) : '';
-            if (!hasBank && !qrDataUrl && !upiQrDataUrl) return '';
+            if (!hasBank && !upiQrDataUrl) return '';
             return `
               <div class="bank-qr-block" style="display:flex; justify-content:space-between; align-items:center; border:1px solid #000; padding:5px 10px; margin-bottom:4px; font-size:9.5px; line-height:1.35;">
                 <div style="flex:1;">
@@ -692,8 +663,8 @@ const PrintEngine = {
                       ${s.bankIfsc ? ` &nbsp;|&nbsp; <b>IFSC:</b> ${s.bankIfsc}` : ''}
                     </div>
                   ` : `
-                    <div style="font-weight:700; color:#333;">Payment &amp; Digital Verification</div>
-                    <div style="color:#555;">Scan UPI QR to pay <b>${this.formatINR(billAmtNum)}</b> (${upiId}) or Verify QR for bill details.</div>
+                    <div style="font-weight:700; color:#333;">UPI Payment</div>
+                    <div style="color:#555;">Scan QR code with any UPI app to pay <b>${this.formatINR(billAmtNum)}</b>.</div>
                   `}
                 </div>
                 <div style="display:flex; align-items:center; gap:12px; margin-left:12px;">
@@ -701,14 +672,6 @@ const PrintEngine = {
                     <div style="text-align:center;">
                       <img src="${upiQrDataUrl}" alt="UPI Pay QR" style="width:62px; height:62px; display:block; margin:0 auto;" />
                       <div style="font-size:7.5px; font-weight:700; color:#15803d; margin-top:1px;">Pay ${this.formatINR(billAmtNum)}</div>
-                      <div style="font-size:6.5px; color:#444;">${upiId}</div>
-                    </div>
-                  ` : ''}
-                  ${qrDataUrl ? `
-                    <div style="text-align:center;">
-                      <img src="${qrDataUrl}" alt="Invoice QR" style="width:62px; height:62px; display:block; margin:0 auto;" />
-                      <div style="font-size:7.5px; font-weight:700; color:#333; margin-top:1px;">Verify Bill</div>
-                      <div style="font-size:6.5px; color:#444;">Bill &amp; Items</div>
                     </div>
                   ` : ''}
                 </div>
@@ -723,8 +686,9 @@ const PrintEngine = {
               <span>Receiver's / Customer Signature</span>
             </div>
             <div class="auth-sign">
-              <div class="sign-company">For ${s.companyName || 'VANUR FARMER PRODUCER COMPANY LIMITED'}</div>
-              <div class="sign-line" style="margin-top:22px;"></div>
+              <div class="sign-company">For ${s.companyName || 'FARMER PRODUCER COMPANY'}</div>
+              ${s.authorisedSign ? `<img src="${s.authorisedSign}" alt="Authorised Signatory" style="max-height:36px; max-width:140px; object-fit:contain; display:block; margin:3px auto 0 auto;" />` : ''}
+              <div class="sign-line" style="margin-top:${s.authorisedSign ? '2px' : '22px'};"></div>
               <span>Authorised Signatory</span>
             </div>
           </div>
@@ -753,10 +717,10 @@ const PrintEngine = {
     return `
       <div class="receipt-80mm">
         <div class="center">
-          <div class="header-title">${s.companyName || 'VANUR FARMER PRODUCER COMPANY LIMITED'}</div>
-          <div class="header-title" style="font-size:15px;">${s.brandEn || 'Siraazhi'} (${this.cleanBrandTa(s)})</div>
-          <div class="header-sub">${s.tagline || 'Pure Traditional Marachekku Oils'}</div>
-          <div class="header-sub">${s.address || 'Vanur, Villupuram, Tamil Nadu'}</div>
+          <div class="header-title">${s.companyName || 'FARMER PRODUCER COMPANY'}</div>
+          ${(s.brandEn || this.cleanBrandTa(s)) ? `<div class="header-title" style="font-size:15px;">${s.brandEn || ''}${this.cleanBrandTa(s) ? ` (${this.cleanBrandTa(s)})` : ''}</div>` : ''}
+          ${s.tagline ? `<div class="header-sub">${s.tagline}</div>` : ''}
+          ${s.address ? `<div class="header-sub">${s.address}</div>` : ''}
           <div class="header-sub">Ph: ${s.phone || '-'} | FSSAI: ${s.fssai || '-'}</div>
           <div class="dashed-line"></div>
           <div class="bold" style="font-size:12px;">HARDWARE PRINTER TEST SLIP</div>
@@ -801,12 +765,12 @@ const PrintEngine = {
       <div class="invoice-a4">
         <div class="header-block">
           <div>
-            <h1>${s.companyName || 'VANUR FARMER PRODUCER COMPANY LIMITED'}</h1>
+            <h1>${s.companyName || 'FARMER PRODUCER COMPANY'}</h1>
             <div style="font-size:15px; font-weight:bold; color:#1b5e20;">
-              ${s.brandEn || 'Siraazhi'} (${this.cleanBrandTa(s)}) — ${s.tagline || 'Pure Traditional Marachekku Oils'}
+              ${s.brandEn || ''}${this.cleanBrandTa(s) ? ` (${this.cleanBrandTa(s)})` : ''}${s.tagline ? ` — ${s.tagline}` : ''}
             </div>
-            <div>${s.address || 'Vanur, Villupuram, Tamil Nadu'}</div>
-            <div>Phone: <b>${s.phone || '-'}</b> | FSSAI Lic. No: <b>${s.fssai || '12423031000494'}</b></div>
+            ${s.address ? `<div>${s.address}</div>` : ''}
+            ${(s.phone || s.fssai) ? `<div>${s.phone ? `Phone: <b>${s.phone}</b>` : ''}${s.phone && s.fssai ? ' | ' : ''}${s.fssai ? `FSSAI Lic. No: <b>${s.fssai}</b>` : ''}</div>` : ''}
           </div>
           <div style="text-align:right;">
             <div class="badge-invoice">HARDWARE VERIFICATION TEST</div>
@@ -864,7 +828,7 @@ const PrintEngine = {
         <div style="margin-top:30px; display:flex; justify-content:space-between; padding:0 10px;">
           <div></div>
           <div style="text-align:center; border-top:1px solid #000; padding-top:4px; font-size:10.5px; width:220px;">
-            For ${s.companyName || 'VANUR FARMER PRODUCER COMPANY LIMITED'}<br><br>
+            For ${s.companyName || 'FARMER PRODUCER COMPANY'}<br><br>
             <small>(Authorised Signatory)</small>
           </div>
         </div>
@@ -963,8 +927,8 @@ const PrintEngine = {
 
     const s = settings || {};
     const cust = ledger.customer || {};
-    const company = s.companyName || 'VANUR FARMER PRODUCER COMPANY LIMITED';
-    const compAddr = (s.address || 'Villupuram, Tamil Nadu') + (s.gstin ? ` • GSTIN: <b>${s.gstin}</b>` : '') + (s.phone ? ` • Ph: <b>${s.phone}</b>` : '');
+    const company = s.companyName || 'FARMER PRODUCER COMPANY';
+    const compAddr = (s.address || 'Tamil Nadu') + (s.gstin ? ` • GSTIN: <b>${s.gstin}</b>` : '') + (s.phone ? ` • Ph: <b>${s.phone}</b>` : '');
     const periodStr = (ledger.fromDate || 'Start') + ' to ' + (ledger.toDate || 'Present');
 
     // Page styling for clean A4 print
@@ -1102,9 +1066,9 @@ const PrintEngine = {
     const container = document.getElementById('printContainer');
     if (!container) return;
 
-    const brandEn = (settings && settings.brandEn) || 'Siraazhi';
+    const brandEn = (settings && settings.brandEn) || 'Farm2Bill';
     const brandTa = this.cleanBrandTa(settings);
-    const company = (settings && settings.companyName) || 'Vanur Farmer Producer Company Ltd';
+    const company = (settings && settings.companyName) || 'Farmer Producer Company';
     const address = (settings && settings.address) || '';
     const phone = (settings && settings.phone) || '';
     const gstin = (settings && settings.gstin) || '';
@@ -1195,14 +1159,14 @@ const PrintEngine = {
     const container = document.getElementById('printContainer');
     if (!container) return;
 
-    const brandEn = (settings && settings.brandEn) || 'Siraazhi';
+    const brandEn = (settings && settings.brandEn) || 'Farm2Bill';
     const brandTa = this.cleanBrandTa(settings);
-    const company = (settings && settings.companyName) || 'VANUR FARMER PRODUCER COMPANY LIMITED';
-    const address = (settings && settings.address) || 'Thailapuram Village, Vanur, Villupuram, Tamil Nadu';
-    const phone = (settings && settings.phone) || '9751680093';
-    const email = (settings && settings.email) || 'vanurfpc@gmail.com';
-    const gstin = (settings && settings.gstin) || '33AAJCV1242R1ZY';
-    const fssai = (settings && settings.fssai) || '12423031000494';
+    const company = (settings && settings.companyName) || 'FARMER PRODUCER COMPANY';
+    const address = (settings && settings.address) || '';
+    const phone = (settings && settings.phone) || '';
+    const email = (settings && settings.email) || '';
+    const gstin = (settings && settings.gstin) || '';
+    const fssai = (settings && settings.fssai) || '';
     const logos = getStoreLogos(settings);
 
     const cust = returnDoc.customer || {};
@@ -1237,7 +1201,7 @@ const PrintEngine = {
           <div style="display:flex; justify-content:space-between; align-items:center; padding:10px; border-bottom:1px solid #000;">
             <div style="width:42%;">
               <h3 style="margin:0 0 2px 0; font-size:13px; font-weight:800;">${company}</h3>
-              <div style="font-size:11px; font-weight:600; color:#1b5e20;">${brandEn} (${brandTa}) — ${(settings && settings.tagline) || 'Pure Traditional chekku Oils'}</div>
+              <div style="font-size:11px; font-weight:600; color:#1b5e20;">${brandEn}${brandTa ? ` (${brandTa})` : ''}${(settings && settings.tagline) ? ` — ${settings.tagline}` : ''}</div>
               ${fssai ? `<div style="font-size:9.5px; margin-top:2px;">FSSAI Lic. No: ${fssai}</div>` : ''}
             </div>
 

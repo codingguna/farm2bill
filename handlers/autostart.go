@@ -2,7 +2,7 @@
    Package handlers — Windows Auto-Startup Controller & Registry Sync
 
    WHAT IT IS:
-     Enables and manages automatic startup of Siraazhi Pro POS when Windows
+     Enables and manages automatic startup of Farm2Bill when Windows
      boots or logs in, configurable directly from the POS Settings page.
 
    HOW IT WORKS:
@@ -24,7 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"siraazhi-pos/db"
+	"farm2bill/db"
 	"strings"
 )
 
@@ -45,13 +45,13 @@ type AutoStartRequest struct {
 }
 
 // resolveExecutablePath determines the canonical executable path.
-// Prioritizes C:\Program Files\SiraazhiPOS\siraazhi-pos.exe if installed.
+// Prioritizes C:\Program Files\Farm2Bill\Farm2Bill.exe if installed.
 func resolveExecutablePath() (string, bool) {
 	programFiles := os.Getenv("ProgramFiles")
 	if programFiles == "" {
 		programFiles = `C:\Program Files`
 	}
-	installedExe := filepath.Join(programFiles, "SiraazhiPOS", "siraazhi-pos.exe")
+	installedExe := filepath.Join(programFiles, "Farm2Bill", "Farm2Bill.exe")
 	if fi, err := os.Stat(installedExe); err == nil && fi.Size() > 0 {
 		return installedExe, true
 	}
@@ -60,7 +60,7 @@ func resolveExecutablePath() (string, bool) {
 	if err == nil {
 		return curExe, false
 	}
-	return "siraazhi-pos.exe", false
+	return "Farm2Bill.exe", false
 }
 
 // resolveDatabasePath locates pos.db in AppData or ProgramData.
@@ -73,7 +73,7 @@ func resolveDatabasePath() string {
 		}
 	}
 	if appData != "" {
-		dbPath := filepath.Join(appData, "SiraazhiPOS", "data", "pos.db")
+		dbPath := filepath.Join(appData, "Farm2Bill", "data", "pos.db")
 		if fi, err := os.Stat(dbPath); err == nil && fi.Size() > 0 {
 			return dbPath
 		}
@@ -81,23 +81,25 @@ func resolveDatabasePath() string {
 
 	programData := os.Getenv("ProgramData")
 	if programData != "" {
-		pDataDb := filepath.Join(programData, "SiraazhiPOS", "data", "pos.db")
-		if fi, err := os.Stat(pDataDb); err == nil && fi.Size() > 0 {
-			return pDataDb
+		for _, folder := range []string{"Farm2Bill", "Farm2Bill"} {
+			pDataDb := filepath.Join(programData, folder, "data", "pos.db")
+			if fi, err := os.Stat(pDataDb); err == nil && fi.Size() > 0 {
+				return pDataDb
+			}
 		}
 	}
 
 	return ""
 }
 
-// QueryAutoStart checks if SiraazhiPOS is registered in HKCU Run key.
+// QueryAutoStart checks if Farm2Bill is registered in HKCU Run key.
 func QueryAutoStart() (bool, string, string) {
 	if runtime.GOOS != "windows" {
 		return false, "window", ""
 	}
 
 	// Check HKCU Run key (authoritative for current user and Task Manager)
-	cmd := exec.Command("reg", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "SiraazhiPOS")
+	cmd := exec.Command("reg", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "Farm2Bill")
 	hideCmdWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	if err == nil && len(out) > 0 {
@@ -116,7 +118,7 @@ func QueryAutoStart() (bool, string, string) {
 func parseRegValue(output string) string {
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "SiraazhiPOS") {
+		if strings.HasPrefix(line, "Farm2Bill") {
 			parts := strings.SplitN(line, "REG_SZ", 2)
 			if len(parts) == 2 {
 				return strings.TrimSpace(parts[1])
@@ -136,14 +138,14 @@ func SetAutoStart(enabled bool, mode string) error {
 		return fmt.Errorf("Windows auto-startup is only supported on Windows operating systems")
 	}
 
-	// Always remove any legacy HKLM entry so Windows Task Manager never shows duplicate entries
-	delHKLM := exec.Command("reg", "delete", `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "SiraazhiPOS", "/f")
+	// Always remove any legacy HKLM Farm2Bill entry so Windows Task Manager never shows duplicate entries
+	delHKLM := exec.Command("reg", "delete", `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "Farm2Bill", "/f")
 	hideCmdWindow(delHKLM)
 	_ = delHKLM.Run()
 
 	if !enabled {
 		// Remove from HKCU
-		delHKCU := exec.Command("reg", "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "SiraazhiPOS", "/f")
+		delHKCU := exec.Command("reg", "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "Farm2Bill", "/f")
 		hideCmdWindow(delHKCU)
 		_ = delHKCU.Run()
 		return nil
@@ -169,7 +171,7 @@ func SetAutoStart(enabled bool, mode string) error {
 	}
 
 	// Register in HKCU\Software\Microsoft\Windows\CurrentVersion\Run
-	cmd := exec.Command("reg", "add", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "SiraazhiPOS", "/t", "REG_SZ", "/d", cmdStr, "/f")
+	cmd := exec.Command("reg", "add", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "Farm2Bill", "/t", "REG_SZ", "/d", cmdStr, "/f")
 	hideCmdWindow(cmd)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Siraazhi Pro POS â€” Multi-Machine Print Engine Stylesheet
+   Farm2Bill â€” Multi-Machine Print Engine Stylesheet
    Supports: 80mm Thermal, 58mm Thermal, A4 Office Tax Invoice, A5 Delivery Slip
    ========================================================================== */
 
@@ -102,6 +102,7 @@
 
   .receipt-80mm table {
     width: 100%;
+    table-layout: fixed;
     border-collapse: collapse;
     font-size: 10.5px;
   }
@@ -110,6 +111,17 @@
   .receipt-80mm td {
     padding: 2px 0;
     vertical-align: top;
+  }
+
+  .receipt-80mm td.item-col {
+    word-break: break-word;
+    overflow-wrap: break-word;
+    line-height: 1.2;
+    padding-right: 4px;
+  }
+
+  .receipt-80mm td.num-col {
+    white-space: nowrap;
   }
 
   .receipt-80mm .grand-total-box {
@@ -360,8 +372,14 @@
   .invoice-a4 .brand-line {
     font-size: 12px;
     font-weight: bold;
-    color: #1b5e20;
+    color: #15803d;
     margin-bottom: 2px;
+  }
+
+  .invoice-a4 .brand-en,
+  .receipt-80mm .brand-en {
+    color: #15803d !important;
+    font-weight: 800;
   }
 
   .invoice-a4 .fssai-line {

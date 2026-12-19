@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Package printer — ESC/POS Thermal Receipt Generator for Siraazhi Pro POS
+   Package printer — ESC/POS Thermal Receipt Generator for Farm2Bill
 
    WHAT IT IS:
      High-performance, pure Go ESC/POS command and layout engine.
@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"siraazhi-pos/db"
+	"farm2bill/db"
 )
 
 // ESC/POS Command Constants
@@ -119,18 +119,21 @@ func BuildReceiptESC(bill *db.Bill, s *db.Settings, paperSize string, autoCut bo
 	buf.Write(cmdBoldOn)
 	company := s.CompanyName
 	if company == "" {
-		company = "VANUR FARMER PRODUCER COMPANY LTD"
+		company = "FARMER PRODUCER COMPANY"
 	}
 	buf.WriteString(alignCenter(company, width) + "\n")
 
 	brand := s.BrandEn
-	if brand == "" {
-		brand = "Siraazhi"
-	}
 	if s.Tagline != "" {
-		brand += " — " + s.Tagline
+		if brand != "" {
+			brand += " — " + s.Tagline
+		} else {
+			brand = s.Tagline
+		}
 	}
-	buf.WriteString(alignCenter(brand, width) + "\n")
+	if brand != "" {
+		buf.WriteString(alignCenter(brand, width) + "\n")
+	}
 	buf.Write(cmdBoldOff)
 
 	if s.Address != "" {
@@ -151,10 +154,7 @@ func BuildReceiptESC(bill *db.Bill, s *db.Settings, paperSize string, autoCut bo
 		buf.WriteString(alignCenter(contactLine, width) + "\n")
 	}
 
-	companyGstin := s.Gstin
-	if companyGstin == "" {
-		companyGstin = "33AAJCV1242R1ZY"
-	}
+	companyGstin := strings.TrimSpace(s.Gstin)
 	if companyGstin != "" {
 		buf.Write(cmdBoldOn)
 		buf.WriteString(alignCenter("GSTIN: "+companyGstin, width) + "\n")
@@ -332,7 +332,7 @@ func BuildTestReceipt(printerName, paperSize string, s *db.Settings) []byte {
 	buf.Write(cmdInit)
 	buf.Write(cmdAlignCenter)
 	buf.Write(cmdBoldOn)
-	buf.WriteString(alignCenter("SIRAAZHI PRO POS", width) + "\n")
+	buf.WriteString(alignCenter("FARM2BILL POS", width) + "\n")
 	buf.WriteString(alignCenter("HARDWARE PRINTER TEST SLIP", width) + "\n")
 	buf.Write(cmdBoldOff)
 
@@ -473,26 +473,26 @@ func BuildA4InvoiceText(bill *db.Bill, s *db.Settings) string {
 	const width = 96
 	var sb strings.Builder
 
-	companyName := "VANUR FARMER PRODUCER COMPANY LIMITED"
+	companyName := "FARMER PRODUCER COMPANY"
 	if s != nil && s.CompanyName != "" {
 		companyName = strings.ToUpper(s.CompanyName)
 	}
 
-	brandEn := "Siraazhi"
+	brandEn := ""
 	if s != nil && s.BrandEn != "" {
 		brandEn = s.BrandEn
 	}
-	brandTa := "சீராழி"
+	brandTa := ""
 	if s != nil && s.BrandTa != "" && !strings.Contains(s.BrandTa, "?") && !strings.Contains(s.BrandTa, "à®") && !strings.Contains(s.BrandTa, "à¯") {
 		brandTa = s.BrandTa
 	}
 
-	tagline := "Pure Traditional Marachekku Oils"
+	tagline := ""
 	if s != nil && s.Tagline != "" {
 		tagline = s.Tagline
 	}
 
-	address := "Thailapuram Village, Vanur, Villupuram, Tamil Nadu"
+	address := ""
 	if s != nil && s.Address != "" {
 		address = s.Address
 	}
@@ -687,19 +687,23 @@ func BuildA5InvoiceText(bill *db.Bill, s *db.Settings) string {
 	const width = 64
 	var sb strings.Builder
 
-	companyName := "VANUR FARMER PRODUCER CO. LTD"
+	companyName := "FARMER PRODUCER COMPANY"
 	if s != nil && s.CompanyName != "" {
 		companyName = strings.ToUpper(s.CompanyName)
 	}
 
-	brandEn := "Siraazhi"
+	brandEn := "Farm2Bill"
 	if s != nil && s.BrandEn != "" {
 		brandEn = s.BrandEn
 	}
 
 	sb.WriteString("+" + strings.Repeat("-", width-2) + "+\n")
 	sb.WriteString(formatBoxCenter(companyName, width) + "\n")
-	sb.WriteString(formatBoxCenter(brandEn+" — Pure Marachekku Oils", width) + "\n")
+	if s != nil && s.Tagline != "" {
+		sb.WriteString(formatBoxCenter(brandEn+" — "+s.Tagline, width) + "\n")
+	} else {
+		sb.WriteString(formatBoxCenter(brandEn, width) + "\n")
+	}
 	if s != nil && s.Phone != "" && s.Gstin != "" {
 		sb.WriteString(formatBoxCenter("Ph: "+s.Phone+" | GSTIN: "+s.Gstin, width) + "\n")
 	}
@@ -776,7 +780,7 @@ func BuildReceiptSlipText(bill *db.Bill, s *db.Settings, paperSize string) strin
 	}
 
 	var sb strings.Builder
-	companyName := "SIRAAZHI PRO POS"
+	companyName := "FARM2BILL POS"
 	if s != nil && s.CompanyName != "" {
 		companyName = strings.ToUpper(s.CompanyName)
 	}
@@ -824,8 +828,8 @@ func BuildTestDocumentText(printerName, paperSize, orientation, colorMode string
 	const width = 96
 	var sb strings.Builder
 	sb.WriteString("+" + strings.Repeat("-", width-2) + "+\n")
-	sb.WriteString(formatBoxCenter("SIRAAZHI PRO POS — HARDWARE PRINTER VERIFICATION TEST", width) + "\n")
-	sb.WriteString(formatBoxCenter("Vanur Farmer Producer Company Limited", width) + "\n")
+	sb.WriteString(formatBoxCenter("FARM2BILL — HARDWARE PRINTER VERIFICATION TEST", width) + "\n")
+	sb.WriteString(formatBoxCenter("Farmer Producer Company Billing Suite", width) + "\n")
 	sb.WriteString("+" + strings.Repeat("-", width-2) + "+\n\n")
 
 	sb.WriteString(formatBoxTwoCols(" Printer Name:", printerName+" ", width) + "\n")
@@ -845,7 +849,7 @@ func BuildTestDocumentText(printerName, paperSize, orientation, colorMode string
 	sb.WriteString("+" + strings.Repeat("-", width-2) + "+\n\n")
 
 	sb.WriteString(formatBoxCenter("Hardware Test Slip Dispatched Successfully!", width) + "\n")
-	sb.WriteString(formatBoxCenter("Siraazhi Pro POS • Enterprise Retail & Invoicing Suite", width) + "\n")
+	sb.WriteString(formatBoxCenter("Farm2Bill • Enterprise Retail & Invoicing Suite", width) + "\n")
 	sb.WriteString("+" + strings.Repeat("-", width-2) + "+\n")
 
 	return sb.String()
