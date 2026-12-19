@@ -416,7 +416,7 @@ func seedDefaults() error {
 	if prodCount == 0 {
 		defaults := []Product{
 			{ID: "coco1000", Category: "Coconut", CategoryTa: "தேங்காய்", Variant: "1 Litre", VariantMl: 1000, NameEn: "Coconut Oil 1L", NameTa: "தேங்காய் எண்ணெய் 1லி", HSN: "1513", Barcode: "8901513010001", GSTPct: 5, Price: 270, MRP: 275, Stock: 50, LowAlert: 10, Unit: "Bottle"},
-			{ID: "gnut1000", Category: "Groundnut", CategoryTa: "நிலக்கடலை", Variant: "1 Litre", VariantMl: 1000, NameEn: "Groundnut Oil 1L", NameTa: "நிலக்கடலை எண்ணெய் 1லி", HSN: "1512", Barcode: "8901512010001", GSTPct: 5, Price: 210, MRP: 220, Stock: 50, LowAlert: 10, Unit: "Bottle"},
+			{ID: "gnut1000", Category: "Groundnut", CategoryTa: "நிலக்கடலை", Variant: "1 Litre", VariantMl: 1000, NameEn: "Groundnut Oil 1L", NameTa: "நிலக்கடலை எண்ணெய் 1லி", HSN: "1508", Barcode: "8901508010001", GSTPct: 5, Price: 210, MRP: 220, Stock: 50, LowAlert: 10, Unit: "Bottle"},
 			{ID: "ses1000", Category: "Sesame", CategoryTa: "எள்", Variant: "1 Litre", VariantMl: 1000, NameEn: "Sesame Oil 1L", NameTa: "நல்லெண்ணெய் 1லி", HSN: "1515", Barcode: "8901515010001", GSTPct: 5, Price: 380, MRP: 390, Stock: 50, LowAlert: 10, Unit: "Bottle"},
 		}
 		for _, p := range defaults {
@@ -491,6 +491,9 @@ func GetSettings() (Settings, error) {
 	}
 	if strings.TrimSpace(s.MasterPin) == "" {
 		s.MasterPin = "1234"
+	}
+	if strings.TrimSpace(s.SecondaryBackupDir) == "" {
+		s.SecondaryBackupDir = DefaultBackupDir()
 	}
 	// Preserve seamless upgrade for existing FPO FPCL installations
 	if !s.OnboardingCompleted && strings.Contains(strings.ToUpper(s.CompanyName), "FARMER PRODUCER") {
@@ -2720,6 +2723,74 @@ func CloseDB() error {
 	return nil
 }
 
+const (
+	// AutoBackupInterval defines how often the background scheduler creates a snapshot.
+	AutoBackupInterval = 30 * time.Minute
+	// AutoBackupRetention defines how long auto-backup snapshots are kept before cleanup.
+	AutoBackupRetention = 6 * time.Hour
+)
+
+// DefaultBackupDir returns %USERPROFILE%\Documents\Farm2Bill\backups (or local data\backups fallback).
+func DefaultBackupDir() string {
+	homeDir, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(homeDir) == "" {
+		homeDir = strings.TrimSpace(os.Getenv("USERPROFILE"))
+	}
+	if homeDir != "" {
+		return filepath.Join(homeDir, "Documents", "Farm2Bill", "backups")
+	}
+	if currentDBPath != "" {
+		return filepath.Join(filepath.Dir(currentDBPath), "backups")
+	}
+	return filepath.Join("data", "backups")
+}
+
+// ResolveBackupDir returns the configured backup folder if set, otherwise DefaultBackupDir().
+func ResolveBackupDir() string {
+	if s, err := GetSettings(); err == nil && strings.TrimSpace(s.SecondaryBackupDir) != "" {
+		return strings.TrimSpace(s.SecondaryBackupDir)
+	}
+	return DefaultBackupDir()
+}
+
+// AutoPeriodicBackup creates a timestamped online SQLite snapshot (pos_auto_YYYYMMDD_HHMMSS.db)
+// using VACUUM INTO and removes auto-backups older than retention (always keeping the latest snapshot).
+func AutoPeriodicBackup(retention time.Duration) (string, error) {
+	if currentDBPath == "" || DB == nil {
+		return "", fmt.Errorf("database not initialized")
+	}
+	if retention <= 0 {
+		retention = AutoBackupRetention
+	}
+
+	backupDir := filepath.Join(filepath.Dir(currentDBPath), "backups")
+	if err := os.MkdirAll(backupDir, 0755); err != nil {
+		return "", fmt.Errorf("create backup dir failed: %w", err)
+	}
+
+	stamp := time.Now().Format("20060102_150405")
+	targetFile := filepath.Join(backupDir, fmt.Sprintf("pos_auto_%s.db", stamp))
+
+	// Avoid filename collision if called twice in the same second
+	if _, err := os.Stat(targetFile); err == nil {
+		cleanOldBackupsByAge(backupDir, retention)
+		return targetFile, nil
+	}
+
+	lock.Lock()
+	_, err := DB.Exec("VACUUM INTO ?", targetFile)
+	lock.Unlock()
+	if err != nil {
+		return "", fmt.Errorf("vacuum into failed: %w", err)
+	}
+
+	cleanOldBackupsByAge(backupDir, retention)
+	if s, err := GetSettings(); err == nil && strings.TrimSpace(s.SecondaryBackupDir) != "" {
+		_, _ = copyBackupToDirByAge(targetFile, s.SecondaryBackupDir, retention)
+	}
+	return targetFile, nil
+}
+
 // AutoDailyBackup creates a non-blocking online snapshot of the database using SQLite's VACUUM INTO.
 // It stores backups in <db_dir>/backups/pos_auto_YYYYMMDD.db and deletes snapshots older than keepDays.
 func AutoDailyBackup(keepDays int) (string, error) {
@@ -2856,22 +2927,94 @@ func cleanOldBackups(backupDir string, keepDays int) {
 	}
 }
 
-// StartAutoBackupScheduler triggers an immediate auto-backup in the background and runs periodically.
+func copyBackupToDirByAge(srcFile, destDir string, retention time.Duration) (string, error) {
+	destDir = strings.TrimSpace(destDir)
+	if destDir == "" {
+		return "", nil
+	}
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return "", fmt.Errorf("secondary backup folder unavailable: %w", err)
+	}
+	data, err := os.ReadFile(srcFile)
+	if err != nil {
+		return "", err
+	}
+	destFile := filepath.Join(destDir, filepath.Base(srcFile))
+	if err := os.WriteFile(destFile, data, 0644); err != nil {
+		return "", err
+	}
+	cleanOldBackupsByAge(destDir, retention)
+	return destFile, nil
+}
+
+func cleanOldBackupsByAge(backupDir string, maxAge time.Duration) {
+	if maxAge <= 0 {
+		maxAge = AutoBackupRetention
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		return
+	}
+
+	type backupFile struct {
+		name    string
+		modTime time.Time
+	}
+	var files []backupFile
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "pos_auto_") || !strings.HasSuffix(entry.Name(), ".db") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, backupFile{name: entry.Name(), modTime: info.ModTime()})
+	}
+	if len(files) <= 1 {
+		return
+	}
+
+	// Track newest file so we always retain at least the latest backup
+	newestIdx := 0
+	for i := 1; i < len(files); i++ {
+		if files[i].modTime.After(files[newestIdx].modTime) {
+			newestIdx = i
+		}
+	}
+
+	cutoff := time.Now().Add(-maxAge)
+	for i, f := range files {
+		if i == newestIdx {
+			continue
+		}
+		if f.modTime.Before(cutoff) {
+			_ = os.Remove(filepath.Join(backupDir, f.name))
+		}
+	}
+}
+
+// StartAutoBackupScheduler triggers an immediate auto-backup in the background,
+// creates a fresh snapshot every 30 minutes, and removes backups older than 6 hours.
 func StartAutoBackupScheduler(stopChan <-chan struct{}) {
+	// Ensure default/configured backup folder exists immediately on startup
+	_ = os.MkdirAll(ResolveBackupDir(), 0755)
 	go func() {
 		// Run once after initial 3-second startup warm up
 		time.Sleep(3 * time.Second)
-		if path, err := AutoDailyBackup(14); err == nil && path != "" {
+		if path, err := AutoPeriodicBackup(AutoBackupRetention); err == nil && path != "" {
 			fmt.Printf(" [Safety Backup] Verified auto-snapshot: %s ✓\n", filepath.Base(path))
 		}
 
-		ticker := time.NewTicker(12 * time.Hour)
+		ticker := time.NewTicker(AutoBackupInterval)
 		defer ticker.Stop()
 
 		for {
 			select {
 			case <-ticker.C:
-				_, _ = AutoDailyBackup(14)
+				if path, err := AutoPeriodicBackup(AutoBackupRetention); err == nil && path != "" {
+					fmt.Printf(" [Safety Backup] Periodic snapshot: %s ✓\n", filepath.Base(path))
+				}
 			case <-stopChan:
 				return
 			}

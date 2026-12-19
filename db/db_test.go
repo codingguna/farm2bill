@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func setupTestDB(t *testing.T) string {
@@ -174,6 +175,40 @@ func TestAutoDailyBackupAndCloseDB(t *testing.T) {
 	// Verify close flushes WAL cleanly
 	if err := CloseDB(); err != nil {
 		t.Fatalf("CloseDB failed: %v", err)
+	}
+}
+
+func TestAutoPeriodicBackupAndRetention(t *testing.T) {
+	tmpDir := setupTestDB(t)
+	defer os.RemoveAll(tmpDir)
+
+	backupDir := filepath.Join(tmpDir, "backups")
+	if err := os.MkdirAll(backupDir, 0755); err != nil {
+		t.Fatalf("mkdir backups failed: %v", err)
+	}
+
+	oldFile := filepath.Join(backupDir, "pos_auto_20200101_000000.db")
+	recentFile := filepath.Join(backupDir, "pos_auto_20261219_120000.db")
+	_ = os.WriteFile(oldFile, []byte("old"), 0644)
+	_ = os.WriteFile(recentFile, []byte("recent"), 0644)
+
+	oldTime := time.Now().Add(-7 * time.Hour)
+	recentTime := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(oldFile, oldTime, oldTime)
+	_ = os.Chtimes(recentFile, recentTime, recentTime)
+
+	latestPath, err := AutoPeriodicBackup(AutoBackupRetention)
+	if err != nil {
+		t.Fatalf("AutoPeriodicBackup failed: %v", err)
+	}
+	if _, err := os.Stat(latestPath); err != nil {
+		t.Fatalf("Expected latest backup to exist at %s: %v", latestPath, err)
+	}
+	if _, err := os.Stat(recentFile); err != nil {
+		t.Fatalf("Expected recent (<6h) backup to be kept, got: %v", err)
+	}
+	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
+		t.Fatalf("Expected old (>6h) backup to be deleted, still exists: %s", oldFile)
 	}
 }
 

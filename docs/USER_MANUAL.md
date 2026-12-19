@@ -146,7 +146,7 @@ The **Inventory** tab lets you monitor all your finished goods, cold-pressed oil
 ![Inventory & Stock Catalog](screenshots/04_inventory.png)
 
 ### Verified HSN Codes & GST Rates:
-- **Groundnut Oil (நிலக்கடலை):** HSN `1512` — 5% GST (CGST 2.5% + SGST 2.5%)
+- **Groundnut Oil (நிலக்கடலை):** HSN `1508` — 5% GST (CGST 2.5% + SGST 2.5%)
 - **Coconut Oil (தேங்காய்):** HSN `1513` — 5% GST (CGST 2.5% + SGST 2.5%)
 - **Sesame Oil (எள் / நல்லெண்ணெய்):** HSN `1515` — 5% GST (CGST 2.5% + SGST 2.5%)
 
@@ -157,7 +157,7 @@ The **Inventory** tab lets you monitor all your finished goods, cold-pressed oil
   - **Green Badge:** Stock is healthy and available.
   - **Orange Alert Badge:** Stock is low (at or below reorder threshold).
   - **Red Badge:** Out of stock (0 bottles available).
-- **Selling Price & GST Rate:** Clearly shows the retail price (including or excluding tax) and the applicable HSN code (e.g., HSN 1512 for Groundnut Oil at 5% GST).
+- **Selling Price & GST Rate:** Clearly shows the retail price (including or excluding tax) and the applicable HSN code (e.g., HSN 1508 for Groundnut Oil at 5% GST).
 
 ### Adding a New Product:
 1. Click the green **+ Add Product** button at the top right.
@@ -292,7 +292,7 @@ At the end of every month, your Chartered Accountant (CA) or tax consultant need
 ### Understanding the GSTR-1 Sections:
 - **Table 4A — B2B Taxable Invoices:** Sales made to registered business buyers with their 15-digit GSTIN recorded on the bill.
 - **Table 7 — B2C Small Retail Sales:** Everyday walk-in retail sales to consumers without a GSTIN, grouped cleanly by tax rate (5%).
-- **Table 12 — HSN Summary:** Total quantity in litres/kg and total tax collected for each HSN code (e.g., HSN 1512 Groundnut Oil, HSN 1513 Coconut Oil, HSN 1515 Sesame Oil).
+- **Table 12 — HSN Summary:** Total quantity in litres/kg and total tax collected for each HSN code (e.g., HSN 1508 Groundnut Oil, HSN 1513 Coconut Oil, HSN 1515 Sesame Oil).
 - **Document Summary:** Total number of invoices issued, cancelled, and net valid bills during the period.
 
 ### How to Export for Your Accountant:

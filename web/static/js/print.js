@@ -394,10 +394,10 @@ const PrintEngine = {
         const taxLine = lineAmt - taxableLine;
         const halfTax = taxLine / 2;
 
-        const hsnKey = `${it.hsn || '1512'}_${taxRate}`;
+        const hsnKey = `${it.hsn || '-'}_${taxRate}`;
         if (!hsnMap[hsnKey]) {
           hsnMap[hsnKey] = {
-            hsn: it.hsn || '1512',
+            hsn: it.hsn || '-',
             taxRate: taxRate,
             taxableAmt: 0,
             sgstAmt: 0,

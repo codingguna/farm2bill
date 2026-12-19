@@ -105,7 +105,7 @@ func main() {
 	}
 	fmt.Println(" [Database] SQLite tables & indexes verified ✓")
 
-	// Start automated daily backup scheduler (retains last 14 days of snapshots)
+	// Start automated backup scheduler (every 30 mins, retains latest 6 hours of snapshots)
 	stopBackup := make(chan struct{})
 	defer close(stopBackup)
 	db.StartAutoBackupScheduler(stopBackup)

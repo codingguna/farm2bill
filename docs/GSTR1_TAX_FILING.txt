@@ -4,7 +4,7 @@
 ================================================================================
 
 1. GST RATE STRUCTURE FOR EDIBLE COLD-PRESSED OILS
-   - Groundnut Oil (HSN 1512): 5% GST (CGST 2.5% + SGST 2.5%)
+   - Groundnut Oil (HSN 1508): 5% GST (CGST 2.5% + SGST 2.5%)
    - Coconut Oil   (HSN 1513): 5% GST (CGST 2.5% + SGST 2.5%)
    - Sesame Oil    (HSN 1515): 5% GST (CGST 2.5% + SGST 2.5%)
    - Inter-state Supplies: 5% IGST

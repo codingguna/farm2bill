@@ -375,11 +375,11 @@
           </div>
 
           <h3 style="margin-top:25px;">💾 Data Backup &amp; Disaster Recovery</h3>
-          <p class="muted-text" style="font-size:12px;">Auto-snapshots run daily. Optionally mirror every backup to a USB drive, D:\Backups, or local Google Drive / OneDrive folder.</p>
+          <p class="muted-text" style="font-size:12px;">Auto-snapshots run every <strong>30 minutes</strong> and keep the latest <strong>6 hours</strong> of backups. Default folder: <code>%USERPROFILE%\Documents\Farm2Bill\backups</code>.</p>
           <div id="backupStatusText" style="font-size:12px; font-weight:600; color:#15803d; background:#f0fdf4; border:1px solid #bbf7d0; padding:8px 12px; border-radius:6px; margin-bottom:10px;">Checking backup status...</div>
           <div class="form-group" style="margin-bottom:10px;">
-            <label>Secondary Backup Folder (Optional — USB / D:\ Drive / Cloud Sync):</label>
-            <input type="text" id="setSecondaryBackupDir" placeholder="e.g. D:\Farm2BillBackups or E:\POS_Backup">
+            <label>Backup Folder (defaults to Documents\Farm2Bill\backups — change to use a custom folder):</label>
+            <input type="text" id="setSecondaryBackupDir" placeholder="%USERPROFILE%\Documents\Farm2Bill\backups">
           </div>
           <div class="form-row">
             <button type="button" class="btn btn-primary" onclick="triggerBackupNow()">💾 Backup Now (.db)</button>

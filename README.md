@@ -53,7 +53,7 @@ It runs **100% offline on Windows** with an embedded SQLite database (zero CGO, 
 | **Strict GST & HSN Compliance** | Item-only HSN summary tables, automatic CGST/SGST vs. IGST split based on place of supply, and CA-ready **GSTR-1** reports (Table 4 B2B, Table 7 B2C Small, Table 12 HSN Summary). |
 | **Operations & Inventory** | Stock catalog with CSV bulk import, batch production/crushing logs, raw-material procurement/purchases, overhead expenses, returns/cancellations, and customer ledger. |
 | **Master vs. Staff Security** | **Master Mode** (`localhost:8080`) provides full admin controls. **Staff LAN Mode** (`http://<pc-ip>:8080`) restricts phones/tablets to POS billing unless unlocked with the owner's Master PIN. |
-| **Offline Exports & Backups** | Multi-tab **Excel (.xlsx)** registers, **GSTR-1 Excel**, **Tally-friendly CSV**, vector **PDF** invoices, automated daily SQLite backups (14-day retention), and in-app **`.db` / `.json` restore**. |
+| **Offline Exports & Backups** | Multi-tab **Excel (.xlsx)** registers, **GSTR-1 Excel**, **Tally-friendly CSV**, vector **PDF** invoices, automated SQLite backups (every 30 mins, 6-hour retention), and in-app **`.db` / `.json` restore**. |
 | **Native Windows Experience** | Single portable executable (`Farm2Bill.exe`), native **system tray icon**, optional auto-start at boot, frameless desktop app window, and interactive 8-step in-app walkthrough tutorial. |
 
 ---
@@ -152,7 +152,7 @@ Staff terminals default to **restricted POS billing** and require the owner's Ma
 
 - **Installer mode:** `C:\ProgramData\Farm2Bill\data\pos.db` (logos stored in `data\logos\`)
 - **Portable mode:** `.\data\pos.db` relative to `Farm2Bill.exe`
-- **Automated Backups:** Daily snapshots are created automatically in `data\backups\` (retains the last 14 days).
+- **Automated Backups:** Timestamped snapshots are created automatically every **30 minutes** in `%USERPROFILE%\Documents\Farm2Bill\backups\` (auto-created, customizable in Settings; also mirrored to `data\backups\`). Older backups past **6 hours** are deleted automatically while always keeping the latest snapshot.
 - **Restore:** Navigate to **Settings → Backup & Restore** to restore from either a **`.db` SQLite backup** or a **`.json` export**.
 - **Uninstall Safety:** Updating or reinstalling preserves your existing database and uploaded logos.
 
