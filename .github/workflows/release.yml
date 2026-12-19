@@ -1,0 +1,246 @@
+name: Build & Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without 'v' prefix (leave blank to read MyAppVersion from installer.iss)"
+        required: false
+        type: string
+        default: ""
+      release_title:
+        description: "Custom release title (leave blank for default)"
+        required: false
+        type: string
+        default: ""
+      release_notes:
+        description: "Custom release notes (leave blank to auto-generate from commits)"
+        required: false
+        type: string
+        default: ""
+      create_tag:
+        description: "Create & push git tag v<version> if it does not exist"
+        required: false
+        type: boolean
+        default: true
+      draft:
+        description: "Create as Draft release (review before publishing)"
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: "Mark as Pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Windows Installer & Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version & release metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $version = "${{ inputs.version }}".Trim().TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            $iss = Get-Content -Raw "installer.iss"
+            if ($iss -match '#define\s+MyAppVersion\s+"([^"]+)"') {
+              $version = $Matches[1]
+            } else {
+              Write-Error "Could not detect MyAppVersion in installer.iss"
+              exit 1
+            }
+          }
+
+          $tag = "v$version"
+          $installerName = "Farm2Bill_Setup_v$version.exe"
+          $title = "${{ inputs.release_title }}".Trim()
+          if ([string]::IsNullOrWhiteSpace($title)) {
+            $title = "Farm2Bill $tag — Multi-FPO Production Release"
+          }
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "installer_name=$installerName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "title=$title" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+          Write-Host "Resolved Version:   $version"
+          Write-Host "Resolved Tag:       $tag"
+          Write-Host "Resolved Installer: $installerName"
+          Write-Host "Resolved Title:     $title"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run go vet & unit tests
+        shell: pwsh
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build standalone Farm2Bill.exe
+        shell: pwsh
+        run: |
+          go build -v -ldflags "-s -w -H=windowsgui" -o Farm2Bill.exe .
+          Get-Item Farm2Bill.exe | Select-Object Name, Length
+
+      - name: Locate or install Inno Setup
+        id: iscc
+        shell: pwsh
+        run: |
+          $candidates = @(
+            (Get-Command iscc -ErrorAction SilentlyContinue).Source,
+            "C:\Program Files\Inno Setup 7\ISCC.exe",
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+
+          $isccPath = $candidates | Select-Object -First 1
+          if (-not $isccPath) {
+            Write-Host "Installing Inno Setup via Chocolatey..."
+            choco install innosetup -y --no-progress | Out-Host
+            $candidates = @(
+              (Get-Command iscc -ErrorAction SilentlyContinue).Source,
+              "C:\Program Files\Inno Setup 7\ISCC.exe",
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { $_ -and (Test-Path $_) }
+            $isccPath = $candidates | Select-Object -First 1
+          }
+
+          if (-not $isccPath) {
+            Write-Error "Failed to locate or install ISCC.exe"
+            exit 1
+          }
+
+          "path=$isccPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Using ISCC: $isccPath"
+
+      - name: Compile Inno Setup Windows Installer
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "output")) { New-Item -ItemType Directory -Path "output" | Out-Null }
+          $version = "${{ steps.meta.outputs.version }}"
+          $baseName = "Farm2Bill_Setup_v$version"
+          & "${{ steps.iscc.outputs.path }}" "/DMyAppVersion=$version" "/F$baseName" "installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem "output\*.exe" | Select-Object Name, Length
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $installerPath = "output\${{ steps.meta.outputs.installer_name }}"
+          $lines = @(
+            "$((Get-FileHash $installerPath -Algorithm SHA256).Hash)  ${{ steps.meta.outputs.installer_name }}",
+            "$((Get-FileHash 'Farm2Bill.exe' -Algorithm SHA256).Hash)  Farm2Bill.exe"
+          )
+          $lines | Out-File -FilePath "output\checksums.txt" -Encoding utf8
+          Get-Content "output\checksums.txt"
+
+      - name: Build release notes
+        shell: pwsh
+        env:
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          INSTALLER_NAME: ${{ steps.meta.outputs.installer_name }}
+        run: |
+          $custom = if ($env:CUSTOM_NOTES) { $env:CUSTOM_NOTES.Trim() } else { "" }
+
+          $installerHash   = (Get-FileHash "output\$env:INSTALLER_NAME" -Algorithm SHA256).Hash
+          $portableHash    = (Get-FileHash "Farm2Bill.exe" -Algorithm SHA256).Hash
+          $installerSizeMB = [Math]::Round((Get-Item "output\$env:INSTALLER_NAME").Length / 1MB, 2)
+          $portableSizeMB  = [Math]::Round((Get-Item "Farm2Bill.exe").Length / 1MB, 2)
+
+          $checksumTable = @(
+            "",
+            "---",
+            "",
+            "## Downloads & Verification",
+            "",
+            "| File | Size | SHA-256 |",
+            "| :--- | :--- | :--- |",
+            "| ``$env:INSTALLER_NAME`` | $installerSizeMB MB | ``$installerHash`` |",
+            "| ``Farm2Bill.exe`` (portable) | $portableSizeMB MB | ``$portableHash`` |",
+            "",
+            "- **Requirements:** Windows 10 / 11 (64-bit) — 100% offline, zero external runtime dependencies.",
+            "- **Upgrade Safety:** Existing data in ``C:\ProgramData\Farm2Bill\data\pos.db`` and uploaded logos/signatures are preserved on upgrade."
+          ) -join "`n"
+
+          if (-not [string]::IsNullOrWhiteSpace($custom)) {
+            ($custom + "`n" + $checksumTable) | Out-File -FilePath "output\RELEASE_NOTES.md" -Encoding utf8
+          } else {
+            $tag = $env:RELEASE_TAG
+            $prevTag = git describe --tags --abbrev=0 "$tag^" 2>$null
+            if (-not $prevTag) {
+              $prevTag = git describe --tags --abbrev=0 2>$null
+            }
+            $logRange = if ($prevTag -and $prevTag -ne $tag) { "$prevTag..HEAD" } else { "-n 20" }
+            $commits = (git log $logRange --no-merges --pretty=format:"- %s (``%h``)" 2>$null) -join "`n"
+
+            $autoNotes = @(
+              "# Farm2Bill $tag",
+              "",
+              "> Offline-first billing, inventory, multi-printer, and GST compliance suite for Farmer Producer Companies (FPOs).",
+              "",
+              "## What's Changed",
+              $commits,
+              $checksumTable
+            ) -join "`n"
+            $autoNotes | Out-File -FilePath "output\RELEASE_NOTES.md" -Encoding utf8
+          }
+
+          Write-Host "Release notes preview:"
+          Get-Content "output\RELEASE_NOTES.md"
+
+      - name: Create & push git tag (if requested)
+        if: inputs.create_tag
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $exists = git tag -l $tag
+          if ($exists) {
+            Write-Host "Tag $tag already exists — skipping tag creation."
+          } else {
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a $tag -m "Release $tag"
+            git push origin $tag
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: farm2bill-${{ steps.meta.outputs.tag }}
+          path: |
+            output/${{ steps.meta.outputs.installer_name }}
+            Farm2Bill.exe
+            output/checksums.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.title }}
+          body_path: output/RELEASE_NOTES.md
+          draft: ${{ inputs.draft }}
+          prerelease: ${{ inputs.prerelease }}
+          generate_release_notes: false
+          files: |
+            output/${{ steps.meta.outputs.installer_name }}
+            Farm2Bill.exe
+            output/checksums.txt

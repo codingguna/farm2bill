@@ -4,7 +4,9 @@
 ; =====================================================================
 
 #define MyAppName "Farm2Bill"
-#define MyAppVersion "1.1.3"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.1.3"
+#endif
 #define MyAppPublisher "Farm2Bill"
 #define MyAppURL "https://github.com/codingguna/farm2bill"
 #define MyAppExeName "Farm2Bill.exe"
@@ -27,7 +29,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\app.ico
 OutputDir=output
-OutputBaseFilename=Farm2Bill_Setup_v1.1.3
+OutputBaseFilename=Farm2Bill_Setup_v{#MyAppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
