@@ -1,5 +1,5 @@
 ﻿/* ==========================================================================
-   Farm2Bill â€” Vector PDF Export Engine
+   Farm2Bill — Vector PDF Export Engine
    
    WHAT IT IS:
      Client-side PDF generation engine that creates pristine vector-sharp
@@ -602,8 +602,8 @@ const PDFEngine = {
       </head>
       <body>
         <div class="pdf-actions-bar">
-          <button class="pdf-btn" onclick="window.print()">ðŸ“¥ Click to Save as PDF / Print</button>
-          <button class="pdf-btn" style="background:#555;" onclick="window.close()">âœ• Close</button>
+          <button class="pdf-btn" onclick="window.print()">📥 Click to Save as PDF / Print</button>
+          <button class="pdf-btn" style="background:#555;" onclick="window.close()">✕ Close</button>
         </div>
         <div id="printContainer" class="print-container">
           ${invoiceHtml}
@@ -651,9 +651,9 @@ const PDFEngine = {
           <td style="border:1px solid #999; padding:5px 6px;">${this.esc(b.date || '')}</td>
           <td style="border:1px solid #999; padding:5px 6px;">${this.esc(cust)}</td>
           <td style="border:1px solid #999; padding:5px 6px; text-align:center;">${this.esc(b.payMode || 'Cash')}</td>
-          <td style="border:1px solid #999; padding:5px 6px; text-align:right;">â‚¹${sub}</td>
-          <td style="border:1px solid #999; padding:5px 6px; text-align:right;">â‚¹${gst}</td>
-          <td style="border:1px solid #999; padding:5px 6px; text-align:right; font-weight:bold;">â‚¹${total}</td>
+          <td style="border:1px solid #999; padding:5px 6px; text-align:right;">₹${sub}</td>
+          <td style="border:1px solid #999; padding:5px 6px; text-align:right;">₹${gst}</td>
+          <td style="border:1px solid #999; padding:5px 6px; text-align:right; font-weight:bold;">₹${total}</td>
         </tr>
       `;
     }).join('');
@@ -680,12 +680,12 @@ const PDFEngine = {
       </head>
       <body>
         <div class="pdf-actions-bar">
-          <button class="pdf-btn" onclick="window.print()">ðŸ“¥ Click to Save / Print PDF</button>
-          <button class="pdf-btn" style="background:#555;" onclick="window.close()">âœ• Close</button>
+          <button class="pdf-btn" onclick="window.print()">📥 Click to Save / Print PDF</button>
+          <button class="pdf-btn" style="background:#555;" onclick="window.close()">✕ Close</button>
         </div>
         <div class="header">
           <h2>${this.esc(s.companyName || 'FARMER PRODUCER COMPANY')}</h2>
-          <div>SALES REGISTER REPORT â€¢ Generated: ${new Date().toLocaleString()}</div>
+          <div>SALES REGISTER REPORT • Generated: ${new Date().toLocaleString()}</div>
         </div>
         <table>
           <thead>
@@ -705,7 +705,7 @@ const PDFEngine = {
           </tbody>
         </table>
         <div class="total-box">
-          Total Bills: ${bills.length} &nbsp;|&nbsp; Total GST: â‚¹${totalGst.toFixed(2)} &nbsp;|&nbsp; Net Sales: â‚¹${totalSales.toFixed(2)}
+          Total Bills: ${bills.length} &nbsp;|&nbsp; Total GST: ₹${totalGst.toFixed(2)} &nbsp;|&nbsp; Net Sales: ₹${totalSales.toFixed(2)}
         </div>
         <script>
           window.addEventListener('DOMContentLoaded', () => { setTimeout(() => { window.print(); }, 250); });
@@ -723,17 +723,30 @@ const PDFEngine = {
     }
 
     if (!win || win.closed || typeof win.document === 'undefined') {
-      // In-page fallback
+      // Isolated hidden iframe fallback (never injects full <!DOCTYPE html> into the live SPA)
       const originalTitle = document.title;
       document.title = pdfTitle;
-      const container = document.getElementById('printContainer');
-      if (container) {
-        container.innerHTML = htmlContent;
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      document.body.appendChild(iframe);
+      iframe.contentDocument.open();
+      iframe.contentDocument.write(htmlContent);
+      iframe.contentDocument.close();
+      setTimeout(() => {
+        try {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.print();
+        } catch (_) {}
         setTimeout(() => {
-          window.print();
           document.title = originalTitle;
-        }, 200);
-      }
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 1500);
+      }, 250);
       return;
     }
 

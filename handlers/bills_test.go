@@ -149,10 +149,20 @@ func TestHasMasterAuth(t *testing.T) {
 		t.Error("Expected HasMasterAuth false for remote IP with invalid token")
 	}
 
-	// Remote IP with valid token
+	// Remote IP with raw PIN must be rejected (must use opaque session token from /api/auth/verify)
 	reqRemote.Header.Set("X-Admin-Token", "4321")
+	if HasMasterAuth(reqRemote) {
+		t.Error("Expected HasMasterAuth false for remote IP passing raw PIN as X-Admin-Token")
+	}
+
+	// Remote IP with valid opaque session token
+	tok, err := createSessionToken()
+	if err != nil {
+		t.Fatalf("createSessionToken failed: %v", err)
+	}
+	reqRemote.Header.Set("X-Admin-Token", tok)
 	if !HasMasterAuth(reqRemote) {
-		t.Error("Expected HasMasterAuth true for remote IP with valid X-Admin-Token")
+		t.Error("Expected HasMasterAuth true for remote IP with valid opaque session token")
 	}
 }
 

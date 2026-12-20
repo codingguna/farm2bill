@@ -5,7 +5,7 @@
 
 #define MyAppName "Farm2Bill"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.3"
+  #define MyAppVersion "1.1.5"
 #endif
 #define MyAppPublisher "Farm2Bill"
 #define MyAppURL "https://github.com/codingguna/farm2bill"

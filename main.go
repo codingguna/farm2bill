@@ -160,6 +160,8 @@ func main() {
 
 	mux.HandleFunc("/api/settings", handlers.HandleSettings)
 	mux.HandleFunc("/api/auth/verify", handlers.HandleAuthVerify)
+	mux.HandleFunc("/api/auth/status", handlers.HandleAuthStatus)
+	mux.HandleFunc("/api/auth/logout", handlers.HandleAuthLogout)
 	mux.HandleFunc("/api/dashboard", handlers.HandleDashboard)
 	mux.HandleFunc("/api/reports/gstr1", handlers.HandleGSTR1Report)
 

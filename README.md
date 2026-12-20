@@ -6,7 +6,7 @@
 
 **Offline-First Billing, Inventory, Multi-Printer & GST Compliance Suite for Farmer Producer Companies (FPOs)**
 
-[![Version](https://img.shields.io/badge/version-1.1.3-15803d?style=flat-square)](installer.iss)
+[![Version](https://img.shields.io/badge/version-1.1.5-15803d?style=flat-square)](installer.iss)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20(x64)-0078D6?style=flat-square)](#-quick-start)
 [![Built with Go](https://img.shields.io/badge/backend-Go-00ADD8?style=flat-square&logo=go&logoColor=white)](#-architecture)
 [![Database](https://img.shields.io/badge/database-SQLite%20(WAL)-003B57?style=flat-square&logo=sqlite&logoColor=white)](#-data-storage-backups--recovery)
@@ -97,7 +97,7 @@ flowchart LR
 
 ### Option 1: Windows Installer (Recommended)
 
-Run the versioned setup wizard from `output/` (e.g., `Farm2Bill_Setup_v1.1.3.exe`). It installs Farm2Bill to Program Files, creates Desktop/Start Menu shortcuts, configures persistent storage in `C:\ProgramData\Farm2Bill\data\`, and optionally enables auto-start on boot.
+Run the versioned setup wizard from `output/` (e.g., `Farm2Bill_Setup_v1.1.5.exe`). It installs Farm2Bill to Program Files, creates Desktop/Start Menu shortcuts, configures persistent storage in `C:\ProgramData\Farm2Bill\data\`, and optionally enables auto-start on boot.
 
 ### Option 2: Portable Executable
 

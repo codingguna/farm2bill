@@ -53,7 +53,19 @@ var globalPrintQueue = &PrintQueueManager{
 	jobs: make([]*PrintJob, 0),
 }
 
-// Enqueue adds a new print job to the queue.
+func clonePrintJob(j *PrintJob) *PrintJob {
+	if j == nil {
+		return nil
+	}
+	cp := *j
+	if j.PrintedAt != nil {
+		t := *j.PrintedAt
+		cp.PrintedAt = &t
+	}
+	return &cp
+}
+
+// Enqueue adds a new print job to the queue and returns a snapshot copy.
 func (pq *PrintQueueManager) Enqueue(bill *db.Bill, format, clientIP string) *PrintJob {
 	pq.mu.Lock()
 	defer pq.mu.Unlock()
@@ -82,10 +94,10 @@ func (pq *PrintQueueManager) Enqueue(bill *db.Bill, format, clientIP string) *Pr
 		pq.jobs = pq.jobs[:100]
 	}
 
-	return job
+	return clonePrintJob(job)
 }
 
-// GetPending returns all pending print jobs awaiting the master printer.
+// GetPending returns snapshot copies of all pending print jobs awaiting the master printer.
 func (pq *PrintQueueManager) GetPending() []*PrintJob {
 	pq.mu.RLock()
 	defer pq.mu.RUnlock()
@@ -93,13 +105,13 @@ func (pq *PrintQueueManager) GetPending() []*PrintJob {
 	pending := make([]*PrintJob, 0)
 	for _, j := range pq.jobs {
 		if j.Status == "pending" {
-			pending = append(pending, j)
+			pending = append(pending, clonePrintJob(j))
 		}
 	}
 	return pending
 }
 
-// GetAll returns recent print jobs up to the specified limit.
+// GetAll returns snapshot copies of recent print jobs up to the specified limit.
 func (pq *PrintQueueManager) GetAll(limit int) []*PrintJob {
 	pq.mu.RLock()
 	defer pq.mu.RUnlock()
@@ -109,7 +121,9 @@ func (pq *PrintQueueManager) GetAll(limit int) []*PrintJob {
 	}
 
 	result := make([]*PrintJob, limit)
-	copy(result, pq.jobs[:limit])
+	for i := 0; i < limit; i++ {
+		result[i] = clonePrintJob(pq.jobs[i])
+	}
 	return result
 }
 
@@ -123,6 +137,20 @@ func (pq *PrintQueueManager) MarkCompleted(jobID string) bool {
 		if j.ID == jobID {
 			j.Status = "printed"
 			j.PrintedAt = &now
+			return true
+		}
+	}
+	return false
+}
+
+// MarkFailed marks a print job as failed under the queue mutex.
+func (pq *PrintQueueManager) MarkFailed(jobID string) bool {
+	pq.mu.Lock()
+	defer pq.mu.Unlock()
+
+	for _, j := range pq.jobs {
+		if j.ID == jobID {
+			j.Status = "failed"
 			return true
 		}
 	}
@@ -223,8 +251,10 @@ func HandlePrintQueue(w http.ResponseWriter, r *http.Request) {
 			res := printer.PrintBillToHardware(targetBill, req.Format, &settings)
 			if res.Success && res.DirectPrint {
 				globalPrintQueue.MarkCompleted(job.ID)
+				job.Status = "printed"
 				directPrinted = true
 			} else if !res.Success {
+				globalPrintQueue.MarkFailed(job.ID)
 				job.Status = "failed"
 			}
 		}

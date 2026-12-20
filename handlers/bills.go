@@ -50,6 +50,26 @@ func roundMoney(val float64) float64 {
 	return math.Round(val*100) / 100
 }
 
+// validateBillItemsAndDiscount rejects zero/negative quantities, negative prices,
+// and negative or excessive discounts.
+func validateBillItemsAndDiscount(items []db.BillItem, discount, subtotal float64) string {
+	for _, it := range items {
+		if it.Qty <= 0 || math.IsNaN(it.Qty) || math.IsInf(it.Qty, 0) {
+			return "Item quantity must be greater than 0"
+		}
+		if it.Price < 0 || math.IsNaN(it.Price) || math.IsInf(it.Price, 0) {
+			return "Item price cannot be negative"
+		}
+	}
+	if discount < 0 || math.IsNaN(discount) || math.IsInf(discount, 0) {
+		return "Discount cannot be negative"
+	}
+	if discount > subtotal+0.005 {
+		return "Discount cannot exceed subtotal"
+	}
+	return ""
+}
+
 // ComputeBill computes taxable base, GST splits, discount, and grand total.
 //
 // WHAT IT IS:
@@ -201,6 +221,12 @@ func HandleBills(w http.ResponseWriter, r *http.Request) {
 			req.Items, req.Discount, gstOn, req.Customer.State, "Tamil Nadu",
 		)
 
+		// Validate line items and discount against negative/zero tampering
+		if errMsg := validateBillItemsAndDiscount(req.Items, req.Discount, subtotal); errMsg != "" {
+			ErrorJSON(w, http.StatusBadRequest, errMsg)
+			return
+		}
+
 		paid := grandTotal
 		if req.Paid != nil {
 			paid = *req.Paid
@@ -227,17 +253,9 @@ func HandleBills(w http.ResponseWriter, r *http.Request) {
 		}
 		balance := roundMoney(grandTotal - paid)
 
-		// Generate sequential bill number atomically
-		billNo, err := db.NextBillSeq(settings.BillPrefix, settings.FinancialYear)
-		if err != nil {
-			ErrorJSON(w, http.StatusInternalServerError, "Failed to generate bill number: "+err.Error())
-			return
-		}
-
 		billID := db.GenID("b")
 		bill := db.Bill{
 			ID:         billID,
-			BillNo:     billNo,
 			Date:       date,
 			Customer:   req.Customer,
 			Items:      processedItems,
@@ -259,7 +277,8 @@ func HandleBills(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:  time.Now(),
 		}
 
-		savedBill, err := db.CreateBill(bill)
+		// Allocate sequential GST bill number atomically inside CreateBillWithSeq after stock check
+		savedBill, err := db.CreateBillWithSeq(bill, settings.BillPrefix, settings.FinancialYear)
 		if err != nil {
 			ErrorJSON(w, http.StatusBadRequest, err.Error())
 			return
@@ -297,21 +316,23 @@ func HandleBillByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Master PIN verification is strictly required to cancel/delete a bill
-		adminToken := r.Header.Get("X-Admin-Token")
-		if adminToken == "" {
-			var body struct {
-				PIN string `json:"pin"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			adminToken = body.PIN
+		// Master PIN verification is strictly required to cancel/delete a bill (rate-limited, constant-time)
+		var body struct {
+			PIN string `json:"pin"`
 		}
-
-		activePIN := db.GetMasterPin()
-		if strings.TrimSpace(adminToken) != strings.TrimSpace(activePIN) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		ip := clientIP(r)
+		if allowed, retrySecs := checkPinRateLimit(ip); !allowed {
+			ErrorJSON(w, http.StatusTooManyRequests, "Too many failed PIN attempts. Try again later.")
+			_ = retrySecs
+			return
+		}
+		if !verifyMasterPinConstantTime(body.PIN) {
+			recordPinAttempt(ip, false)
 			ErrorJSON(w, http.StatusUnauthorized, "Master PIN required to cancel bill")
 			return
 		}
+		recordPinAttempt(ip, true)
 
 		if err := db.CancelBill(id); err != nil {
 			ErrorJSON(w, http.StatusInternalServerError, "Failed to cancel bill: "+err.Error())
@@ -396,6 +417,11 @@ func HandleBillByID(w http.ResponseWriter, r *http.Request) {
 			req.Customer.State,
 			"Tamil Nadu",
 		)
+
+		if errMsg := validateBillItemsAndDiscount(req.Items, req.Discount, subtotal); errMsg != "" {
+			ErrorJSON(w, http.StatusBadRequest, errMsg)
+			return
+		}
 
 		paid := grandTotal
 		if req.Paid != nil {

@@ -592,4 +592,182 @@
     font-size: 11px;
     border: 1px dashed #666;
   }
+
+  /* --------------------------------------------------------------------------
+     5. BARCODE LABEL PRINTING (A4 24-up, A4 40-up, Thermal 50x25 & 38x25 2-up)
+     -------------------------------------------------------------------------- */
+  .bc-print-root {
+    display: block !important;
+    visibility: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .bc-sheet {
+    box-shadow: none !important;
+    zoom: 1 !important;
+    margin: 0 !important;
+    display: grid !important;
+    box-sizing: border-box !important;
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .bc-sheet:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .bc-sheet.bc-a4-24 {
+    width: 210mm !important;
+    padding: 5mm 6mm !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    grid-auto-rows: auto !important;
+    align-content: start !important;
+  }
+
+  .bc-sheet.bc-a4-40 {
+    width: 210mm !important;
+    padding: 5mm 6mm !important;
+    grid-template-columns: repeat(4, 1fr) !important;
+    grid-auto-rows: auto !important;
+    align-content: start !important;
+  }
+
+  .bc-roll-list {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .bc-roll-item {
+    page-break-after: always !important;
+    break-after: page !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .bc-roll-item:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .bc-roll-row-2up {
+    display: grid !important;
+    grid-template-columns: repeat(2, 38mm) !important;
+    gap: 2mm !important;
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .bc-roll-row-2up:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .bc-label {
+    box-sizing: border-box !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #000 !important;
+    padding: 1.5mm 2mm !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    font-family: 'Segoe UI', 'Nirmala UI', Arial, sans-serif !important;
+  }
+
+  .bc-label.with-border {
+    border: 0.2mm dashed #94a3b8 !important;
+  }
+
+  .bc-label.bc-blank {
+    visibility: hidden !important;
+  }
+
+  .bc-label.bc-size-50x25 {
+    width: 50mm !important;
+    height: 25mm !important;
+  }
+
+  .bc-label.bc-size-38x25 {
+    width: 38mm !important;
+    height: 25mm !important;
+  }
+
+  .bc-lbl-brand {
+    font-size: 7pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    line-height: 1.1;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bc-lbl-name {
+    font-size: 7.5pt;
+    font-weight: 700;
+    line-height: 1.12;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 0.5mm;
+  }
+
+  .bc-lbl-name-ta {
+    font-size: 6.5pt;
+    font-weight: 600;
+    line-height: 1.1;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bc-lbl-svg-wrap {
+    width: 96%;
+    display: flex;
+    justify-content: center;
+    margin: 0.3mm 0;
+  }
+
+  .bc-lbl-svg-wrap svg.barcode-svg {
+    width: 100%;
+    height: auto;
+    max-height: 15mm;
+    display: block;
+  }
+
+  .bc-lbl-price {
+    font-size: 7.5pt;
+    font-weight: 800;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  .bc-lbl-mrp {
+    font-weight: 500;
+    text-decoration: line-through;
+    color: #444;
+    margin-right: 4px;
+    font-size: 6.5pt;
+  }
+
+  .bc-lbl-compact .bc-lbl-brand { font-size: 5.5pt; }
+  .bc-lbl-compact .bc-lbl-name { font-size: 6pt; }
+  .bc-lbl-compact .bc-lbl-name-ta { font-size: 5.5pt; }
+  .bc-lbl-compact .bc-lbl-price { font-size: 6.2pt; }
+  .bc-lbl-compact .bc-lbl-mrp { font-size: 5.5pt; }
+  .bc-lbl-compact .bc-lbl-svg-wrap svg.barcode-svg { max-height: 12mm; }
 }

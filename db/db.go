@@ -639,6 +639,10 @@ func SaveProduct(p Product) error {
 	if p.ID == "" {
 		p.ID = GenID("p")
 	}
+	var barcodeVal interface{}
+	if b := strings.TrimSpace(p.Barcode); b != "" {
+		barcodeVal = b
+	}
 	_, err := DB.Exec(`INSERT INTO products 
 		(id, category, category_ta, variant, variant_ml, name_en, name_ta, hsn, barcode, gst_pct, price, mrp, stock, low_alert, unit)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -657,7 +661,7 @@ func SaveProduct(p Product) error {
 			stock = excluded.stock,
 			low_alert = excluded.low_alert,
 			unit = excluded.unit`,
-		p.ID, p.Category, p.CategoryTa, p.Variant, p.VariantMl, p.NameEn, p.NameTa, p.HSN, p.Barcode, p.GSTPct, p.Price, p.MRP, p.Stock, p.LowAlert, p.Unit,
+		p.ID, p.Category, p.CategoryTa, p.Variant, p.VariantMl, p.NameEn, p.NameTa, p.HSN, barcodeVal, p.GSTPct, p.Price, p.MRP, p.Stock, p.LowAlert, p.Unit,
 	)
 	if err == nil && strings.TrimSpace(p.Category) != "" {
 		_ = SaveCategory(Category{Name: strings.TrimSpace(p.Category), NameTa: strings.TrimSpace(p.CategoryTa)})
@@ -674,19 +678,10 @@ func DeleteProduct(id string) error {
 // NextBillSeq generates the next sequential bill number atomically and bulletproof.
 // Flow: begins tx -> checks MAX existing numeric sequence in 'bills' table ->
 // ensures sequence is always > MAX existing bill number -> writes incremented value to meta -> commits tx.
-func NextBillSeq(prefix, fy string) (string, error) {
-	lock.Lock()
-	defer lock.Unlock()
-
-	tx, err := DB.Begin()
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-
+func nextBillSeqTx(tx *sql.Tx, prefix, fy string) (string, error) {
 	// 1. Read stored sequence from meta table
 	var metaSeq int
-	err = tx.QueryRow("SELECT CAST(val AS INTEGER) FROM meta WHERE key = 'bill_seq'").Scan(&metaSeq)
+	err := tx.QueryRow("SELECT CAST(val AS INTEGER) FROM meta WHERE key = 'bill_seq'").Scan(&metaSeq)
 	if err != nil || metaSeq < 1 {
 		metaSeq = 1
 	}
@@ -726,7 +721,31 @@ func NextBillSeq(prefix, fy string) (string, error) {
 		return "", err
 	}
 
+	return billNo, nil
+}
+
+func NextBillSeq(prefix, fy string) (string, error) {
+	lock.Lock()
+	defer lock.Unlock()
+
+	tx, err := DB.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+
+	billNo, err := nextBillSeqTx(tx, prefix, fy)
+	if err != nil {
+		return "", err
+	}
 	return billNo, tx.Commit()
+}
+
+// CreateBillWithSeq validates stock, generates the sequential GST bill number,
+// inserts bill + items, and deducts stock in one atomic SQLite transaction so
+// failed bills never leave gaps in the invoice number sequence.
+func CreateBillWithSeq(bill Bill, prefix, fy string) (Bill, error) {
+	return createBillInternal(bill, true, prefix, fy)
 }
 
 // CreateBill processes an invoice, updates stock, and records movements in a single transaction.
@@ -740,13 +759,17 @@ func NextBillSeq(prefix, fy string) (string, error) {
 //   6. Records 'sale' movements in 'stock_moves'.
 //   7. Commits transaction atomically.
 func CreateBill(bill Bill) (Bill, error) {
+	return createBillInternal(bill, false, "", "")
+}
+
+func createBillInternal(bill Bill, assignSeq bool, prefix, fy string) (Bill, error) {
 	lock.Lock()
 	defer lock.Unlock()
 
 	if bill.ID == "" {
 		bill.ID = GenID("b")
 	}
-	if bill.BillNo == "" {
+	if !assignSeq && bill.BillNo == "" {
 		bill.BillNo = GenID("BILL")
 	}
 
@@ -771,6 +794,15 @@ func CreateBill(bill Bill) (Bill, error) {
 		if curStock < needed {
 			return bill, fmt.Errorf("insufficient stock for %s (available: %.2f, requested: %.2f)", name, curStock, needed)
 		}
+	}
+
+	// Only allocate the sequential GST bill number AFTER stock validation succeeds
+	if assignSeq {
+		billNo, err := nextBillSeqTx(tx, prefix, fy)
+		if err != nil {
+			return bill, fmt.Errorf("failed to generate bill number: %w", err)
+		}
+		bill.BillNo = billNo
 	}
 
 	if bill.PayMode == "Split" || (bill.CashPaid > 0 && bill.UPIPaid > 0) {
@@ -1320,7 +1352,7 @@ func CreateReturn(ret Return) (Return, error) {
 	}
 	rows.Close()
 
-	// Check sold quantities on original bill
+	// Check sold quantities on original bill (aggregate duplicate SKU rows)
 	soldRows, err := tx.Query("SELECT product_id, qty FROM bill_items WHERE bill_id = ?", ret.BillID)
 	if err != nil {
 		return ret, fmt.Errorf("failed to query bill items: %w", err)
@@ -1330,26 +1362,32 @@ func CreateReturn(ret Return) (Return, error) {
 		var pid string
 		var q float64
 		if err := soldRows.Scan(&pid, &q); err == nil {
-			soldQty[pid] = q
+			soldQty[pid] += q
 		}
 	}
 	soldRows.Close()
 
-	// Validate return items qty
+	// Validate return items qty (aggregate duplicate SKU entries in the return payload)
 	if len(ret.Items) == 0 {
 		return ret, fmt.Errorf("at least one item must be returned")
 	}
 
+	requestedQty := make(map[string]float64)
+	nameByPID := make(map[string]string)
 	for _, item := range ret.Items {
 		if item.Qty <= 0 {
 			return ret, fmt.Errorf("invalid return quantity %v for product %s", item.Qty, item.NameEn)
 		}
-		origSold := soldQty[item.ProductID]
-		alreadyReturned := priorReturns[item.ProductID]
+		requestedQty[item.ProductID] += item.Qty
+		nameByPID[item.ProductID] = item.NameEn
+	}
+	for pid, totalReq := range requestedQty {
+		origSold := soldQty[pid]
+		alreadyReturned := priorReturns[pid]
 		remaining := origSold - alreadyReturned
-		if item.Qty > remaining+0.0001 {
+		if totalReq > remaining+0.0001 {
 			return ret, fmt.Errorf("cannot return %v of %s; only %v remaining from original bill (sold: %v, returned: %v)",
-				item.Qty, item.NameEn, remaining, origSold, alreadyReturned)
+				totalReq, nameByPID[pid], remaining, origSold, alreadyReturned)
 		}
 	}
 
@@ -3131,8 +3169,11 @@ func RestoreFromDBBytes(raw []byte) error {
 	}
 	_ = testConn.Close()
 
-	// Pre-restore safety snapshot
+	// Pre-restore safety snapshot (before taking exclusive lifecycle lock)
 	preBackup, _, _, _ := BackupNow(14)
+
+	lock.Lock()
+	defer lock.Unlock()
 
 	dbPath := currentDBPath
 	if err := CloseDB(); err != nil {
@@ -3140,21 +3181,28 @@ func RestoreFromDBBytes(raw []byte) error {
 		return fmt.Errorf("failed to close active database: %w", err)
 	}
 
-	_ = os.Remove(dbPath + "-wal")
-	_ = os.Remove(dbPath + "-shm")
-
-	if err := os.WriteFile(dbPath, raw, 0644); err != nil {
+	restorePreBackup := func() {
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
 		if preBackup != "" {
 			if orig, rErr := os.ReadFile(preBackup); rErr == nil {
 				_ = os.WriteFile(dbPath, orig, 0644)
 			}
 		}
 		_ = InitDB(dbPath)
+	}
+
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+
+	if err := os.WriteFile(dbPath, raw, 0644); err != nil {
+		restorePreBackup()
 		return fmt.Errorf("failed to write restored database: %w", err)
 	}
 
 	if err := InitDB(dbPath); err != nil {
-		return fmt.Errorf("restored database failed to initialize: %w", err)
+		restorePreBackup()
+		return fmt.Errorf("restored database failed to initialize (rolled back to pre-restore backup): %w", err)
 	}
 	return nil
 }

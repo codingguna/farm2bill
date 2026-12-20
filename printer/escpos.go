@@ -243,6 +243,9 @@ func BuildReceiptESC(bill *db.Bill, s *db.Settings, paperSize string, autoCut bo
 				name = "Product"
 			}
 			qtyStr := fmt.Sprintf("%.0f", it.Qty)
+			if it.Qty != float64(int64(it.Qty)) {
+				qtyStr = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", it.Qty), "0"), ".")
+			}
 			amtStr := fmt.Sprintf("%.2f", it.Amount)
 
 			buf.WriteString(name + "\n")
@@ -261,11 +264,12 @@ func BuildReceiptESC(bill *db.Bill, s *db.Settings, paperSize string, autoCut bo
 
 	if bill.GSTOn {
 		buf.WriteString(formatTwoCols("Taxable Value:", formatCurrency(bill.Taxable), width) + "\n")
+		igstLbl, cgstLbl, sgstLbl := deriveGSTLabels(bill.Items)
 		if bill.IGST > 0 {
-			buf.WriteString(formatTwoCols("IGST (5%):", formatCurrency(bill.IGST), width) + "\n")
+			buf.WriteString(formatTwoCols(igstLbl+":", formatCurrency(bill.IGST), width) + "\n")
 		} else {
-			buf.WriteString(formatTwoCols("CGST (2.5%):", formatCurrency(bill.CGST), width) + "\n")
-			buf.WriteString(formatTwoCols("SGST (2.5%):", formatCurrency(bill.SGST), width) + "\n")
+			buf.WriteString(formatTwoCols(cgstLbl+":", formatCurrency(bill.CGST), width) + "\n")
+			buf.WriteString(formatTwoCols(sgstLbl+":", formatCurrency(bill.SGST), width) + "\n")
 		}
 		buf.WriteString(formatTwoCols("Total GST (incl.):", formatCurrency(bill.GSTAmt), width) + "\n")
 	}
@@ -638,11 +642,12 @@ func BuildA4InvoiceText(bill *db.Bill, s *db.Settings) string {
 		sb.WriteString(formatTotalLine("Discount:", fmt.Sprintf("-%.2f", bill.Discount)))
 	}
 	if bill.GSTOn && bill.GSTAmt > 0 {
+		igstLbl, cgstLbl, sgstLbl := deriveGSTLabels(bill.Items)
 		sb.WriteString(formatTotalLine("Taxable Value:", fmt.Sprintf("%.2f", bill.Taxable)))
 		if bill.CGST > 0 && bill.SGST > 0 {
-			sb.WriteString(formatTotalLine("CGST (2.5%) + SGST (2.5%):", fmt.Sprintf("%.2f + %.2f", bill.CGST, bill.SGST)))
+			sb.WriteString(formatTotalLine(cgstLbl+" + "+sgstLbl+":", fmt.Sprintf("%.2f + %.2f", bill.CGST, bill.SGST)))
 		} else if bill.IGST > 0 {
-			sb.WriteString(formatTotalLine("IGST (5%):", fmt.Sprintf("%.2f", bill.IGST)))
+			sb.WriteString(formatTotalLine(igstLbl+":", fmt.Sprintf("%.2f", bill.IGST)))
 		}
 		sb.WriteString(formatTotalLine("Total GST Tax (incl.):", fmt.Sprintf("%.2f", bill.GSTAmt)))
 	}
@@ -853,4 +858,34 @@ func BuildTestDocumentText(printerName, paperSize, orientation, colorMode string
 	sb.WriteString("+" + strings.Repeat("-", width-2) + "+\n")
 
 	return sb.String()
+}
+
+// deriveGSTLabels inspects bill line items and returns accurate GST percentage labels.
+// When multiple distinct GST rates exist on the same invoice, it returns neutral labels
+// ("IGST", "CGST", "SGST") instead of mislabeling with a hardcoded 5% / 2.5%.
+func deriveGSTLabels(items []db.BillItem) (igstLabel, cgstLabel, sgstLabel string) {
+	rate := -1.0
+	mixed := false
+	for _, it := range items {
+		if it.GSTPct <= 0 {
+			continue
+		}
+		if rate < 0 {
+			rate = it.GSTPct
+		} else if it.GSTPct != rate {
+			mixed = true
+			break
+		}
+	}
+	if mixed || rate < 0 {
+		return "IGST", "CGST", "SGST"
+	}
+	half := rate / 2
+	fmtPct := func(v float64) string {
+		if v == float64(int64(v)) {
+			return fmt.Sprintf("%.0f%%", v)
+		}
+		return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", v), "0"), ".") + "%"
+	}
+	return "IGST (" + fmtPct(rate) + ")", "CGST (" + fmtPct(half) + ")", "SGST (" + fmtPct(half) + ")"
 }

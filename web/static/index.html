@@ -9,8 +9,8 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/logo-192.png">
-  <link rel="stylesheet" href="css/style.css?v=17">
-  <link rel="stylesheet" href="css/print.css?v=18" media="print">
+  <link rel="stylesheet" href="css/style.css?v=20">
+  <link rel="stylesheet" href="css/print.css?v=21" media="print">
   <!-- SheetJS for offline native Excel (.xlsx) export (100% offline) -->
   <script src="js/xlsx.full.min.js"></script>
 </head>
@@ -49,6 +49,7 @@
     <button data-tab="pos">🧾 POS Billing (F2)</button>
     <button data-tab="customers">👥 Customers</button>
     <button data-tab="inventory">🛢 Stock & Catalog</button>
+    <button data-tab="barcodes">🏷️ Barcodes</button>
     <button data-tab="production">🏭 Batch Crushing</button>
     <button data-tab="purchases">🌾 Procurement</button>
     <button data-tab="expenses">💸 Expenses</button>
@@ -71,6 +72,9 @@
 
     <!-- 3. INVENTORY & CATALOG SECTION -->
     <!-- INCLUDE: pages/inventory.html -->
+
+    <!-- BARCODE LABEL PRINTING SECTION -->
+    <!-- INCLUDE: pages/barcodes.html -->
 
     <!-- 4. BATCH CRUSHING / PRODUCTION -->
     <!-- INCLUDE: pages/production.html -->
@@ -100,10 +104,11 @@
 
   <!-- SCRIPTS -->
   <script src="js/qrcode.min.js?v=17"></script>
-  <script src="js/print.js?v=17"></script>
+  <script src="js/barcode.js?v=2"></script>
+  <script src="js/print.js?v=18"></script>
   <script src="js/excel.js?v=17"></script>
-  <script src="js/pdf.js?v=17"></script>
-  <script src="js/app.js?v=17"></script>
+  <script src="js/pdf.js?v=18"></script>
+  <script src="js/app.js?v=18"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js').then(function(reg) {

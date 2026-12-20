@@ -1,0 +1,114 @@
+    <!-- BARCODE LABEL PRINTING SECTION -->
+    <section id="tab-barcodes" class="tab-pane">
+      <div class="panel-box">
+        <div class="panel-toolbar" style="flex-wrap:wrap; gap:10px;">
+          <div>
+            <h2 style="margin:0;">Barcode Label Printing</h2>
+            <div class="muted-text" style="font-size:12px; margin-top:2px;">
+              Select products, set label quantities, preview the exact sticker sheet or thermal roll, and print crisp vector Code 128B barcodes offline.
+            </div>
+          </div>
+          <div class="toolbar-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span id="bcSummaryBadge" class="bc-summary-badge">0 products · 0 labels</span>
+            <button type="button" class="btn btn-outline" onclick="clearBarcodeQueue()">Clear Queue</button>
+            <button type="button" class="btn btn-primary" onclick="printBarcodeLabels()">🖨️ Print Labels</button>
+          </div>
+        </div>
+
+        <div class="bc-layout">
+          <!-- LEFT COLUMN: Product Picker, Queue & Settings -->
+          <div class="bc-sidebar">
+            <!-- 1. Product Picker -->
+            <div class="bc-card">
+              <div class="bc-card-header">
+                <h3>1. Select Products</h3>
+                <button type="button" class="btn-link" onclick="addAllFilteredToBarcodeQueue()">+ Add All Filtered</button>
+              </div>
+              <div class="bc-filter-row">
+                <input type="text" id="bcSearchInput" placeholder="Search name, barcode, HSN..." oninput="renderBarcodeProductPicker()">
+                <select id="bcCategoryFilter" onchange="renderBarcodeProductPicker()">
+                  <option value="all">All Categories</option>
+                </select>
+              </div>
+              <div id="bcProductList" class="bc-product-list">
+                <!-- Populated dynamically -->
+              </div>
+            </div>
+
+            <!-- 2. Selected Print Queue -->
+            <div class="bc-card">
+              <div class="bc-card-header">
+                <h3>2. Print Queue</h3>
+                <button type="button" class="btn-link" onclick="fillBarcodeA4Sheet()">Fill Full A4 Page</button>
+              </div>
+              <div id="bcQueueList" class="bc-queue-list">
+                <div class="bc-empty-small">No products added yet. Click <b>+ Add</b> above.</div>
+              </div>
+            </div>
+
+            <!-- 3. Paper Preset & Label Options -->
+            <div class="bc-card">
+              <div class="bc-card-header">
+                <h3>3. Sheet / Roll &amp; Label Options</h3>
+              </div>
+
+              <div class="bc-option-grid">
+                <div class="form-group">
+                  <label for="bcPreset">Paper / Label Preset</label>
+                  <select id="bcPreset" onchange="renderBarcodePreview()">
+                    <option value="a4-24">A4 Sheet — 3 Columns (Auto-fit full page)</option>
+                    <option value="a4-40">A4 Sheet — 4 Columns (Compact, auto-fit)</option>
+                    <option value="roll-50x25">Thermal Roll — 50 × 25 mm (1 per row)</option>
+                    <option value="roll-38x25-2up">Thermal Roll — 38 × 25 mm (2-up)</option>
+                  </select>
+                </div>
+
+                <div class="bc-two-col">
+                  <div class="form-group">
+                    <label for="bcSkipOffset">Skip First N Labels</label>
+                    <input type="number" id="bcSkipOffset" min="0" max="100" value="0" oninput="renderBarcodePreview()">
+                  </div>
+                  <div class="form-group">
+                    <label for="bcBarHeight">Bar Height</label>
+                    <select id="bcBarHeight" onchange="renderBarcodePreview()">
+                      <option value="28">Compact</option>
+                      <option value="38" selected>Standard</option>
+                      <option value="50">Tall</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="bc-checks">
+                <label><input type="checkbox" id="bcShowBrand" checked onchange="renderBarcodePreview()"> Brand / Company Name</label>
+                <label><input type="checkbox" id="bcShowName" checked onchange="renderBarcodePreview()"> Product Name (English)</label>
+                <label><input type="checkbox" id="bcShowNameTa" onchange="renderBarcodePreview()"> Tamil Name</label>
+                <label><input type="checkbox" id="bcShowVariant" checked onchange="renderBarcodePreview()"> Variant / Weight</label>
+                <label><input type="checkbox" id="bcShowPrice" checked onchange="renderBarcodePreview()"> Selling Price (₹)</label>
+                <label><input type="checkbox" id="bcShowMrp" checked onchange="renderBarcodePreview()"> MRP (strikethrough)</label>
+                <label><input type="checkbox" id="bcShowDigits" checked onchange="renderBarcodePreview()"> Barcode Digits</label>
+                <label><input type="checkbox" id="bcShowBorder" checked onchange="renderBarcodePreview()"> Show Cut Borders</label>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: Live Preview -->
+          <div class="bc-preview-panel">
+            <div class="bc-preview-toolbar">
+              <div>
+                <strong>Live Preview</strong>
+                <span id="bcPreviewMeta" class="muted-text" style="font-size:12px; margin-left:8px;"></span>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" onclick="printBarcodeLabels()">🖨️ Print</button>
+            </div>
+            <div id="bcPreviewStage" class="bc-preview-stage">
+              <div class="bc-empty-stage">
+                <div style="font-size:36px; margin-bottom:8px;">🏷️</div>
+                <div style="font-weight:700; margin-bottom:4px;">No Barcode Labels Queued</div>
+                <div class="muted-text" style="font-size:12.5px;">Select one or more products on the left to preview printable labels here.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>

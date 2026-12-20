@@ -1724,7 +1724,11 @@ func drawReceipt80mmGDI(hdc uintptr, bill *db.Bill, s *db.Settings) {
 		nameLines := wrapReceiptText(itemTitle, 22)
 
 		rowTopY := curY
-		drawText(fmt.Sprintf("%.0f", it.Qty), colQtyL, rowTopY, colQtyR, rowTopY+scaleY(3.8), fText80, colorBlack, DT_CENTER|DT_NOPREFIX)
+		qtyDisplay := fmt.Sprintf("%.0f", it.Qty)
+		if it.Qty != float64(int64(it.Qty)) {
+			qtyDisplay = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", it.Qty), "0"), ".")
+		}
+		drawText(qtyDisplay, colQtyL, rowTopY, colQtyR, rowTopY+scaleY(3.8), fText80, colorBlack, DT_CENTER|DT_NOPREFIX)
 		drawText(fmt.Sprintf("%.2f", it.Price), colRateL, rowTopY, colRateR, rowTopY+scaleY(3.8), fText80, colorBlack, DT_RIGHT|DT_NOPREFIX)
 		drawText(fmt.Sprintf("%.2f", it.Amount), colAmtL, rowTopY, right, rowTopY+scaleY(3.8), fBold80, colorBlack, DT_RIGHT|DT_NOPREFIX)
 

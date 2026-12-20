@@ -274,3 +274,43 @@ func TestNextReturnSeqPersistence(t *testing.T) {
 		t.Errorf("Expected CN/2026-27/0002 (persisted in meta), got %s", r2)
 	}
 }
+
+func TestBlankBarcodeMultipleProductsAndNoSeqGap(t *testing.T) {
+	tmpDir := setupTestDB(t)
+	defer os.RemoveAll(tmpDir)
+
+	// Two distinct products with blank barcodes must both succeed (stored as NULL, not "")
+	p1 := Product{ID: "nb1", NameEn: "No Barcode 1", Barcode: "", Price: 50, Stock: 2, Category: "Test"}
+	p2 := Product{ID: "nb2", NameEn: "No Barcode 2", Barcode: "   ", Price: 60, Stock: 10, Category: "Test"}
+	if err := SaveProduct(p1); err != nil {
+		t.Fatalf("SaveProduct p1 blank barcode failed: %v", err)
+	}
+	if err := SaveProduct(p2); err != nil {
+		t.Fatalf("SaveProduct p2 blank barcode failed: %v", err)
+	}
+
+	// Failed CreateBillWithSeq must NOT consume a sequential GST invoice number
+	badBill := Bill{
+		ID:       GenID("b"),
+		Date:     "2026-12-20",
+		Customer: Customer{Name: "Test", Phone: "9000000000"},
+		Items:    []BillItem{{ProductID: "nb1", NameEn: "No Barcode 1", Qty: 99, Price: 50, Amount: 4950}},
+	}
+	if _, err := CreateBillWithSeq(badBill, "FPO", "2026-27"); err == nil {
+		t.Fatal("expected insufficient stock error")
+	}
+
+	goodBill := Bill{
+		ID:       GenID("b"),
+		Date:     "2026-12-20",
+		Customer: Customer{Name: "Test", Phone: "9000000000"},
+		Items:    []BillItem{{ProductID: "nb1", NameEn: "No Barcode 1", Qty: 1, Price: 50, Amount: 50}},
+	}
+	saved, err := CreateBillWithSeq(goodBill, "FPO", "2026-27")
+	if err != nil {
+		t.Fatalf("CreateBillWithSeq good bill failed: %v", err)
+	}
+	if saved.BillNo != "FPO/2026-27/0001" {
+		t.Fatalf("expected first valid bill to keep 0001 (no skipped seq), got %s", saved.BillNo)
+	}
+}

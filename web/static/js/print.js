@@ -388,11 +388,19 @@ const PrintEngine = {
       }
       const discPerUnit = mrp > netPrice ? (mrp - netPrice) : 0;
 
-      // Reverse tax calculation: taxable = lineAmt / (1 + taxRate/100)
+      // Reverse tax calculation with bill-level discount proration & inter-state IGST support
+      const subtotalNum = Number(bill.subtotal || 0);
+      const discNum = Math.max(0, Number(bill.discount || 0));
+      const discRatio = subtotalNum > 0 ? Math.max(0, (subtotalNum - discNum) / subtotalNum) : 1;
+      const isIgst = Number(bill.igst || 0) > 0.005;
+
       if (bill.gstOn && taxRate > 0) {
-        const taxableLine = lineAmt / (1 + (taxRate / 100));
-        const taxLine = lineAmt - taxableLine;
-        const halfTax = taxLine / 2;
+        const discountedLine = lineAmt * discRatio;
+        const taxableLine = discountedLine / (1 + (taxRate / 100));
+        const taxLine = discountedLine - taxableLine;
+        const sgstLine = isIgst ? 0 : taxLine / 2;
+        const cgstLine = isIgst ? 0 : taxLine / 2;
+        const igstLine = isIgst ? taxLine : 0;
 
         const hsnKey = `${it.hsn || '-'}_${taxRate}`;
         if (!hsnMap[hsnKey]) {
@@ -402,17 +410,19 @@ const PrintEngine = {
             taxableAmt: 0,
             sgstAmt: 0,
             cgstAmt: 0,
+            igstAmt: 0,
             totalTax: 0
           };
         }
         hsnMap[hsnKey].taxableAmt += taxableLine;
-        hsnMap[hsnKey].sgstAmt += halfTax;
-        hsnMap[hsnKey].cgstAmt += halfTax;
+        hsnMap[hsnKey].sgstAmt += sgstLine;
+        hsnMap[hsnKey].cgstAmt += cgstLine;
+        hsnMap[hsnKey].igstAmt += igstLine;
         hsnMap[hsnKey].totalTax += taxLine;
 
         totalTaxableAll += taxableLine;
-        totalCgstAll += halfTax;
-        totalSgstAll += halfTax;
+        totalCgstAll += cgstLine;
+        totalSgstAll += sgstLine;
         totalTaxAll += taxLine;
       }
 
@@ -458,6 +468,7 @@ const PrintEngine = {
 
     let blankRows = '';
 
+    const isIgstBill = Number(bill.igst || 0) > 0.005;
     // Build HSN Tax Breakdown Table rows
     const hsnKeys = Object.keys(hsnMap);
     let hsnRowsHtml = '';
@@ -469,8 +480,9 @@ const PrintEngine = {
             <td class="center">${item.hsn}</td>
             <td class="center">${item.taxRate.toFixed(0)}%</td>
             <td class="right">${this.formatINR(item.taxableAmt)}</td>
-            <td class="right">${this.formatINR(item.sgstAmt)}</td>
-            <td class="right">${this.formatINR(item.cgstAmt)}</td>
+            ${isIgstBill
+              ? `<td class="right" colspan="2">${this.formatINR(item.igstAmt)}</td>`
+              : `<td class="right">${this.formatINR(item.sgstAmt)}</td><td class="right">${this.formatINR(item.cgstAmt)}</td>`}
             <td class="right bold">${this.formatINR(item.totalTax)}</td>
           </tr>
         `;
@@ -482,8 +494,9 @@ const PrintEngine = {
           <td class="center">${uniqueHsns}</td>
           <td class="center">0%</td>
           <td class="right">${this.formatINR(bill.grandTotal)}</td>
-          <td class="right">₹0.00</td>
-          <td class="right">₹0.00</td>
+          ${isIgstBill
+            ? `<td class="right" colspan="2">₹0.00</td>`
+            : `<td class="right">₹0.00</td><td class="right">₹0.00</td>`}
           <td class="right bold">₹0.00</td>
         </tr>
       `;
@@ -594,8 +607,9 @@ const PrintEngine = {
                       <th>HSN Code</th>
                       <th>Tax Rate</th>
                       <th>Taxable Amt</th>
-                      <th>SGST Amt</th>
-                      <th>CGST Amt</th>
+                      ${isIgstBill
+                        ? `<th colspan="2">IGST Amt</th>`
+                        : `<th>SGST Amt</th><th>CGST Amt</th>`}
                       <th>Total Tax</th>
                     </tr>
                   </thead>
@@ -609,9 +623,11 @@ const PrintEngine = {
               <div class="final-calc">
                 <div class="calc-row"><span>Sub Total:</span> <b>${this.formatINR(bill.subtotal)}</b></div>
                 ${bill.discount > 0 ? `<div class="calc-row"><span>Discount:</span> <b>-${this.formatINR(bill.discount)}</b></div>` : ''}
-                <div class="calc-row"><span>Taxable Amount:</span> <b>${this.formatINR(totalTaxableAll || bill.taxable)}</b></div>
-                <div class="calc-row"><span>Add : SGST:</span> <b>${this.formatINR(totalSgstAll || bill.sgst)}</b></div>
-                <div class="calc-row"><span>Add : CGST:</span> <b>${this.formatINR(totalCgstAll || bill.cgst)}</b></div>
+                <div class="calc-row"><span>Taxable Amount:</span> <b>${this.formatINR(bill.taxable > 0 ? bill.taxable : totalTaxableAll)}</b></div>
+                ${Number(bill.igst || 0) > 0.005
+                  ? `<div class="calc-row"><span>Add : IGST:</span> <b>${this.formatINR(bill.igst)}</b></div>`
+                  : `<div class="calc-row"><span>Add : SGST:</span> <b>${this.formatINR(bill.sgst > 0 ? bill.sgst : totalSgstAll)}</b></div>
+                     <div class="calc-row"><span>Add : CGST:</span> <b>${this.formatINR(bill.cgst > 0 ? bill.cgst : totalCgstAll)}</b></div>`}
               </div>
             </div>
           ` : (bill.discount > 0 ? `

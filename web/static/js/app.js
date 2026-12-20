@@ -223,8 +223,8 @@ async function initApp() {
     PRODUCTS = await api('GET', '/api/products');
     await loadCategories();
     
-    // Determine Master vs Staff mode with up-to-date settings & PIN
-    determineRoleMode();
+    // Determine Master vs Staff mode using server-verified session token (never reading masterPin)
+    await determineRoleMode();
 
     // Apply and synchronize default settings to UI and billing counter
     applySettingsToUI();
@@ -275,23 +275,32 @@ async function initApp() {
  * Flow: checks window.location.hostname -> if localhost or PIN verified -> Master Mode;
  *       otherwise -> Staff Mobile Billing Mode.
  */
-function determineRoleMode() {
-  const isLocalHost = window.location.hostname === 'localhost' || 
-                      window.location.hostname === '127.0.0.1' || 
+async function determineRoleMode() {
+  const isLocalHost = window.location.hostname === 'localhost' ||
+                      window.location.hostname === '127.0.0.1' ||
                       window.location.protocol === 'file:';
-  
-  const savedToken = localStorage.getItem('farm2bill_admin_token');
 
-  // Master mode if running locally on host PC or valid unlock token verified by server
-  if (isLocalHost || (savedToken && SETTINGS && SETTINGS.masterPin && savedToken === SETTINGS.masterPin)) {
+  if (isLocalHost) {
     enableMasterMode();
-  } else {
-    // If token was present but server didn't authenticate it, clean up stale token
-    if (savedToken && (!SETTINGS || !SETTINGS.masterPin)) {
-      localStorage.removeItem('farm2bill_admin_token');
-    }
-    enableClientStaffMode();
+    return;
   }
+
+  const savedToken = localStorage.getItem('farm2bill_admin_token');
+  if (!savedToken) {
+    enableClientStaffMode();
+    return;
+  }
+
+  try {
+    const status = await api('GET', '/api/auth/status');
+    if (status && status.isMaster) {
+      enableMasterMode();
+      return;
+    }
+  } catch (_) {}
+
+  localStorage.removeItem('farm2bill_admin_token');
+  enableClientStaffMode();
 }
 
 /**
@@ -379,8 +388,8 @@ async function promptMasterPin() {
   if (!entered) return;
   try {
     const res = await api('POST', '/api/auth/verify', { pin: entered });
-    if (res && res.ok) {
-      localStorage.setItem('farm2bill_admin_token', entered);
+    if (res && res.ok && res.token) {
+      localStorage.setItem('farm2bill_admin_token', res.token);
       alert('✅ Master Access Granted.');
       location.reload();
     }
@@ -442,6 +451,8 @@ function switchTab(tabId) {
     loadCustomersPage();
   } else if (tabId === 'inventory') {
     loadInventoryTable();
+  } else if (tabId === 'barcodes') {
+    initBarcodesPage();
   } else if (tabId === 'production') {
     loadProductionTable();
     loadStockMoves();
@@ -3862,12 +3873,12 @@ async function cancelBill(id) {
   }
 
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    const adminToken = localStorage.getItem('farm2bill_admin_token');
+    if (adminToken) headers['X-Admin-Token'] = adminToken;
     const res = await fetch(`/api/bills/${id}/cancel`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Admin-Token': enteredPin
-      },
+      headers,
       body: JSON.stringify({ pin: enteredPin })
     });
 
@@ -4140,7 +4151,10 @@ function populateSettingsForm() {
   if ($('setUpiId')) $('setUpiId').value = s.upiId || '';
   if ($('setSecondaryBackupDir')) $('setSecondaryBackupDir').value = s.secondaryBackupDir || '';
   $('setDefaultGSTMode').value = (s.gstDefaultOn === true) ? 'true' : 'false';
-  if ($('setMasterPin')) $('setMasterPin').value = s.masterPin || '1234';
+  if ($('setMasterPin')) {
+    $('setMasterPin').value = '';
+    $('setMasterPin').placeholder = 'Leave blank to keep current PIN';
+  }
   loadBackupStatus();
 
   // Hardware Printer Configuration (Direct Silent Hardware Printing)
@@ -4378,7 +4392,7 @@ function resetLogo(type) {
 }
 
 async function saveSettingsForm() {
-  const masterPin = ($('setMasterPin') ? $('setMasterPin').value.trim() : '') || (SETTINGS.masterPin || '1234');
+  const newPin = $('setMasterPin') ? $('setMasterPin').value.trim() : '';
   const printerInterface = $('setPrinterInterface') ? $('setPrinterInterface').value : (SETTINGS.printerInterface || 'browser');
   let printerTarget = '';
   if (printerInterface === 'spooler') {
@@ -4424,7 +4438,7 @@ async function saveSettingsForm() {
     secondaryBackupDir: $('setSecondaryBackupDir') ? $('setSecondaryBackupDir').value.trim() : (SETTINGS.secondaryBackupDir || ''),
     defaultPrinter: $('setPaperSize') ? $('setPaperSize').value : (SETTINGS.paperSize || 'a4'),
     gstDefaultOn: $('setDefaultGSTMode').value === 'true',
-    masterPin: masterPin,
+    masterPin: newPin,
 
     // Hardware Printer Config
     printerInterface: printerInterface,
@@ -4450,8 +4464,9 @@ async function saveSettingsForm() {
 
   try {
     SETTINGS = await api('PUT', '/api/settings', payload);
-    if (IS_MASTER_MODE && SETTINGS.masterPin) {
-      localStorage.setItem('farm2bill_admin_token', SETTINGS.masterPin);
+    if (newPin && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+      // Server revokes old LAN session tokens when PIN changes
+      localStorage.removeItem('farm2bill_admin_token');
     }
     applySettingsToUI();
     recalcCart();
@@ -4589,10 +4604,14 @@ async function testHardwarePrinterSlip() {
   const iface = $('setPrinterInterface') ? $('setPrinterInterface').value : 'browser';
   if (iface === 'browser') {
     const paperSize = $('setPaperSize') ? $('setPaperSize').value : (SETTINGS.paperSize || '80mm');
+    const container = $('printContainer');
+    if (!container) return;
     if (paperSize === 'a4' || paperSize === 'a5' || paperSize === 'letter') {
-      PrintEngine.renderTestSlipA4(SETTINGS);
+      const html = PrintEngine.renderTestSlipA4('Browser Dialog', SETTINGS);
+      PrintEngine._sendToPrint(container, html, 'a4', SETTINGS);
     } else {
-      PrintEngine.renderTestSlip80mm(SETTINGS);
+      const html = PrintEngine.renderTestSlip80mm('Browser Dialog', SETTINGS);
+      PrintEngine._sendToPrint(container, html, paperSize === '58mm' ? '58mm' : '80mm', SETTINGS);
     }
     return;
   }
@@ -5361,5 +5380,408 @@ function renderTutorialStep() {
       card.style.top = '50%';
       card.style.left = '50%';
     }
+  }, 60);
+}
+
+/* ==========================================================================
+   BARCODE LABEL PRINTING CONTROLLER
+   Select products -> set label copies -> live WYSIWYG preview -> vector print
+   ========================================================================== */
+let BARCODE_QUEUE = []; // [{ productId, qty }]
+
+function initBarcodesPage() {
+  const catSel = $('bcCategoryFilter');
+  if (catSel) {
+    const prev = catSel.value || 'all';
+    const cats = [...new Set((PRODUCTS || []).map(p => p.category).filter(Boolean))].sort();
+    catSel.innerHTML = '<option value="all">All Categories</option>' +
+      cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    if (cats.includes(prev) || prev === 'all') catSel.value = prev;
+  }
+  renderBarcodeProductPicker();
+  renderBarcodeQueue();
+  renderBarcodePreview();
+}
+
+function getFilteredBarcodeProducts() {
+  const q = (($('bcSearchInput') && $('bcSearchInput').value) || '').trim().toLowerCase();
+  const cat = ($('bcCategoryFilter') && $('bcCategoryFilter').value) || 'all';
+  return (PRODUCTS || []).filter(p => {
+    if (cat !== 'all' && p.category !== cat) return false;
+    if (!q) return true;
+    return [p.nameEn, p.nameTa, p.barcode, p.hsn, p.category, p.variant]
+      .some(v => String(v || '').toLowerCase().includes(q));
+  });
+}
+
+function renderBarcodeProductPicker() {
+  const listEl = $('bcProductList');
+  if (!listEl) return;
+  const filtered = getFilteredBarcodeProducts();
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="bc-empty-small">No matching products found.</div>';
+    return;
+  }
+  listEl.innerHTML = filtered.map(p => {
+    const code = (p.barcode || '').trim();
+    const badge = code ? '' : '<span class="bc-badge-missing">No Barcode</span>';
+    const inQueue = BARCODE_QUEUE.find(x => x.productId === p.id);
+    const btnText = inQueue ? `✓ (${inQueue.qty})` : '+ Add';
+    const safeId = escapeHtml(p.id);
+    return `
+      <div class="bc-product-row">
+        <div class="bc-prod-meta">
+          <div class="bc-prod-name">${escapeHtml(p.nameEn || p.nameTa || '-')}${badge}</div>
+          <div class="bc-prod-sub">${escapeHtml(code || 'Auto: ' + p.id)} · ₹${Number(p.price || 0).toFixed(2)}${p.variant ? ' · ' + escapeHtml(p.variant) : ''}</div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" data-bc-add="${safeId}">${btnText}</button>
+      </div>`;
+  }).join('');
+
+  listEl.querySelectorAll('[data-bc-add]').forEach(btn => {
+    btn.addEventListener('click', () => addToBarcodeQueue(btn.getAttribute('data-bc-add'), 1));
+  });
+}
+
+function addToBarcodeQueue(productId, count) {
+  const prod = (PRODUCTS || []).find(p => p.id === productId);
+  if (!prod) return;
+  const existing = BARCODE_QUEUE.find(x => x.productId === productId);
+  const addQty = Math.max(1, parseInt(count, 10) || 1);
+  if (existing) {
+    existing.qty = Math.min(500, existing.qty + addQty);
+  } else {
+    BARCODE_QUEUE.push({ productId, qty: addQty });
+  }
+  renderBarcodeProductPicker();
+  renderBarcodeQueue();
+  renderBarcodePreview();
+}
+
+function addAllFilteredToBarcodeQueue() {
+  const filtered = getFilteredBarcodeProducts();
+  if (filtered.length === 0) return;
+  filtered.forEach(p => {
+    if (!BARCODE_QUEUE.find(x => x.productId === p.id)) {
+      BARCODE_QUEUE.push({ productId: p.id, qty: 1 });
+    }
+  });
+  renderBarcodeProductPicker();
+  renderBarcodeQueue();
+  renderBarcodePreview();
+}
+
+function updateBarcodeQueueQty(productId, newQty) {
+  const entry = BARCODE_QUEUE.find(x => x.productId === productId);
+  if (!entry) return;
+  const q = parseInt(newQty, 10);
+  if (isNaN(q) || q <= 0) {
+    removeFromBarcodeQueue(productId);
+    return;
+  }
+  entry.qty = Math.min(500, q);
+  renderBarcodeProductPicker();
+  renderBarcodeQueue();
+  renderBarcodePreview();
+}
+
+function removeFromBarcodeQueue(productId) {
+  BARCODE_QUEUE = BARCODE_QUEUE.filter(x => x.productId !== productId);
+  renderBarcodeProductPicker();
+  renderBarcodeQueue();
+  renderBarcodePreview();
+}
+
+function fillBarcodeA4Sheet() {
+  if (BARCODE_QUEUE.length === 0) {
+    if (typeof showToast === 'function') showToast('Add at least one product first.', 'error');
+    return;
+  }
+  const opts = getBarcodeOptions();
+  if (!opts.preset.startsWith('a4-')) return;
+  const cap = getA4GridCapacity(opts);
+  const available = Math.max(1, cap.perPage - opts.skipOffset);
+  const perItem = Math.max(1, Math.floor(available / BARCODE_QUEUE.length));
+  let rem = available - perItem * BARCODE_QUEUE.length;
+  BARCODE_QUEUE.forEach(item => {
+    item.qty = perItem + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem--;
+  });
+  renderBarcodeProductPicker();
+  renderBarcodeQueue();
+  renderBarcodePreview();
+}
+
+function clearBarcodeQueue() {
+  BARCODE_QUEUE = [];
+  renderBarcodeProductPicker();
+  renderBarcodeQueue();
+  renderBarcodePreview();
+}
+
+function renderBarcodeQueue() {
+  const el = $('bcQueueList');
+  if (!el) return;
+  if (BARCODE_QUEUE.length === 0) {
+    el.innerHTML = '<div class="bc-empty-small">No products added yet. Click <b>+ Add</b> above.</div>';
+    return;
+  }
+  el.innerHTML = BARCODE_QUEUE.map(item => {
+    const p = (PRODUCTS || []).find(x => x.id === item.productId);
+    if (!p) return '';
+    const safeId = escapeHtml(p.id);
+    const code = (p.barcode || p.id || '').trim();
+    return `
+      <div class="bc-queue-row">
+        <div class="bc-prod-meta">
+          <div class="bc-prod-name">${escapeHtml(p.nameEn || p.nameTa || '-')}</div>
+          <div class="bc-prod-sub">${escapeHtml(code)}</div>
+        </div>
+        <div class="bc-qty-controls">
+          <button type="button" class="bc-qty-btn" data-bc-dec="${safeId}">−</button>
+          <input type="number" class="bc-qty-input" min="1" max="500" value="${item.qty}" data-bc-qty="${safeId}">
+          <button type="button" class="bc-qty-btn" data-bc-inc="${safeId}">+</button>
+          <button type="button" class="bc-remove-btn" title="Remove" data-bc-rem="${safeId}">×</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  el.querySelectorAll('[data-bc-dec]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-bc-dec');
+      const cur = BARCODE_QUEUE.find(x => x.productId === id);
+      if (cur) updateBarcodeQueueQty(id, cur.qty - 1);
+    });
+  });
+  el.querySelectorAll('[data-bc-inc]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-bc-inc');
+      const cur = BARCODE_QUEUE.find(x => x.productId === id);
+      if (cur) updateBarcodeQueueQty(id, cur.qty + 1);
+    });
+  });
+  el.querySelectorAll('[data-bc-qty]').forEach(inp => {
+    inp.addEventListener('change', () => updateBarcodeQueueQty(inp.getAttribute('data-bc-qty'), inp.value));
+  });
+  el.querySelectorAll('[data-bc-rem]').forEach(btn => {
+    btn.addEventListener('click', () => removeFromBarcodeQueue(btn.getAttribute('data-bc-rem')));
+  });
+}
+
+function getBarcodeOptions() {
+  return {
+    preset: ($('bcPreset') && $('bcPreset').value) || 'a4-24',
+    skipOffset: Math.max(0, parseInt(($('bcSkipOffset') && $('bcSkipOffset').value) || '0', 10) || 0),
+    barHeight: Math.max(20, parseInt(($('bcBarHeight') && $('bcBarHeight').value) || '38', 10) || 38),
+    showBrand: !$('bcShowBrand') || $('bcShowBrand').checked,
+    showName: !$('bcShowName') || $('bcShowName').checked,
+    showNameTa: !!($('bcShowNameTa') && $('bcShowNameTa').checked),
+    showVariant: !$('bcShowVariant') || $('bcShowVariant').checked,
+    showPrice: !$('bcShowPrice') || $('bcShowPrice').checked,
+    showMrp: !$('bcShowMrp') || $('bcShowMrp').checked,
+    showDigits: !$('bcShowDigits') || $('bcShowDigits').checked,
+    showBorder: !$('bcShowBorder') || $('bcShowBorder').checked
+  };
+}
+
+function renderSingleBarcodeLabel(prod, opts, extraClass) {
+  const brand = (SETTINGS && (SETTINGS.brandEn || SETTINGS.companyName)) || '';
+  const code = ((prod.barcode || '').trim() || prod.id || '').trim();
+  const isCompact = opts.preset === 'a4-40' || opts.preset === 'roll-38x25-2up';
+  const borderCls = opts.showBorder ? 'with-border' : '';
+  const compactCls = isCompact ? 'bc-lbl-compact' : '';
+  const svgHtml = (window.BarcodeEngine && window.BarcodeEngine.renderSVG)
+    ? window.BarcodeEngine.renderSVG(code, {
+        height: isCompact ? Math.max(22, opts.barHeight - 8) : opts.barHeight,
+        showText: opts.showDigits,
+        fontSize: isCompact ? 9 : 10,
+        quietZone: 7
+      })
+    : escapeHtml(code);
+
+  const nameParts = [];
+  if (opts.showName && prod.nameEn) nameParts.push(prod.nameEn);
+  if (opts.showVariant && prod.variant && (!prod.nameEn || !prod.nameEn.toLowerCase().includes(prod.variant.toLowerCase()))) {
+    nameParts.push(prod.variant);
+  }
+  const mrpNum = Number(prod.mrp || 0);
+  const priceNum = Number(prod.price || 0);
+  const showMrpStrike = opts.showMrp && mrpNum > priceNum && mrpNum > 0;
+  const priceHtml = (opts.showPrice || showMrpStrike)
+    ? `<div class="bc-lbl-price">${showMrpStrike ? `<span class="bc-lbl-mrp">MRP ₹${mrpNum.toFixed(2)}</span>` : ''}${opts.showPrice ? `₹${priceNum.toFixed(2)}` : ''}</div>`
+    : '';
+
+  return `
+    <div class="bc-label ${borderCls} ${compactCls} ${extraClass || ''}">
+      ${opts.showBrand && brand ? `<div class="bc-lbl-brand">${escapeHtml(brand)}</div>` : ''}
+      ${nameParts.length ? `<div class="bc-lbl-name">${escapeHtml(nameParts.join(' · '))}</div>` : ''}
+      ${opts.showNameTa && prod.nameTa ? `<div class="bc-lbl-name-ta">${escapeHtml(prod.nameTa)}</div>` : ''}
+      <div class="bc-lbl-svg-wrap">${svgHtml}</div>
+      ${priceHtml}
+    </div>`;
+}
+
+function estimateBarcodeRowHeightMm(opts) {
+  const isCompact = opts.preset === 'a4-40';
+  // Measured from real 300-DPI A4 print: barcode+digits row is ~19.3mm (Standard), scaling cleanly with text toggles.
+  let h = isCompact ? 3.5 : 4.2; // top/bottom padding + border
+  if (opts.barHeight >= 50) {
+    h += isCompact ? 13.0 : 16.0;
+  } else if (opts.barHeight >= 38) {
+    h += isCompact ? 11.5 : 15.0;
+  } else {
+    h += isCompact ? 9.5 : 12.0;
+  }
+  if (opts.showBrand) h += isCompact ? 2.6 : 3.2;
+  if (opts.showName || opts.showVariant) h += isCompact ? 2.8 : 3.6;
+  if (opts.showNameTa) h += isCompact ? 2.5 : 3.1;
+  if (opts.showPrice || opts.showMrp) h += isCompact ? 2.8 : 3.5;
+  return h;
+}
+
+function getA4GridCapacity(opts) {
+  const cols = opts.preset === 'a4-40' ? 4 : 3;
+  const usableHeightMm = 280; // A4 297mm minus safe top/bottom printer margins
+  const rowsPerPage = Math.max(4, Math.floor(usableHeightMm / estimateBarcodeRowHeightMm(opts)));
+  return { cols, rowsPerPage, perPage: cols * rowsPerPage };
+}
+
+function buildBarcodePagesHTML(opts) {
+  const expanded = [];
+  BARCODE_QUEUE.forEach(item => {
+    const p = (PRODUCTS || []).find(x => x.id === item.productId);
+    if (!p) return;
+    for (let i = 0; i < item.qty; i++) expanded.push(p);
+  });
+
+  if (expanded.length === 0) {
+    return { html: '', totalLabels: 0, totalPages: 0, perPage: 0, rowsPerPage: 0 };
+  }
+
+  const totalLabels = expanded.length;
+  if (opts.preset === 'a4-24' || opts.preset === 'a4-40') {
+    const cap = getA4GridCapacity(opts);
+    const perPage = cap.perPage;
+    const sheetCls = opts.preset === 'a4-24' ? 'bc-a4-24' : 'bc-a4-40';
+    const slots = [];
+    for (let s = 0; s < opts.skipOffset; s++) slots.push(null);
+    expanded.forEach(p => slots.push(p));
+
+    const totalPages = Math.ceil(slots.length / perPage);
+    let pagesHtml = '';
+    for (let pg = 0; pg < totalPages; pg++) {
+      let cells = '';
+      const start = pg * perPage;
+      const end = Math.min(slots.length, start + perPage);
+      for (let idx = start; idx < end; idx++) {
+        const prod = slots[idx];
+        cells += prod
+          ? renderSingleBarcodeLabel(prod, opts, '')
+          : '<div class="bc-label bc-blank"></div>';
+      }
+      pagesHtml += `<div class="bc-sheet ${sheetCls}">${cells}</div>`;
+    }
+    return { html: `<div class="bc-print-root">${pagesHtml}</div>`, totalLabels, totalPages, perPage, rowsPerPage: cap.rowsPerPage, cols: cap.cols };
+  }
+
+  if (opts.preset === 'roll-50x25') {
+    const itemsHtml = expanded
+      .map(p => `<div class="bc-roll-item">${renderSingleBarcodeLabel(p, opts, 'bc-size-50x25')}</div>`)
+      .join('');
+    return {
+      html: `<div class="bc-print-root"><div class="bc-roll-list">${itemsHtml}</div></div>`,
+      totalLabels,
+      totalPages: totalLabels
+    };
+  }
+
+  // roll-38x25-2up
+  let rowsHtml = '';
+  for (let i = 0; i < expanded.length; i += 2) {
+    const left = renderSingleBarcodeLabel(expanded[i], opts, 'bc-size-38x25');
+    const right = expanded[i + 1]
+      ? renderSingleBarcodeLabel(expanded[i + 1], opts, 'bc-size-38x25')
+      : '<div class="bc-label bc-size-38x25 bc-blank"></div>';
+    rowsHtml += `<div class="bc-roll-row-2up">${left}${right}</div>`;
+  }
+  const totalRows = Math.ceil(expanded.length / 2);
+  return {
+    html: `<div class="bc-print-root"><div class="bc-roll-list">${rowsHtml}</div></div>`,
+    totalLabels,
+    totalPages: totalRows
+  };
+}
+
+function renderBarcodePreview() {
+  const stage = $('bcPreviewStage');
+  const badge = $('bcSummaryBadge');
+  const meta = $('bcPreviewMeta');
+  if (!stage) return;
+
+  const opts = getBarcodeOptions();
+  const res = buildBarcodePagesHTML(opts);
+
+  if (badge) {
+    badge.textContent = `${BARCODE_QUEUE.length} product${BARCODE_QUEUE.length === 1 ? '' : 's'} · ${res.totalLabels} label${res.totalLabels === 1 ? '' : 's'}`;
+  }
+  if (meta) {
+    if (res.totalLabels === 0) {
+      meta.textContent = '';
+    } else if (opts.preset.startsWith('a4-')) {
+      meta.textContent = `${res.totalLabels} labels · ${res.totalPages} A4 sheet${res.totalPages === 1 ? '' : 's'} (fits ${res.perPage}/sheet: ${res.cols}×${res.rowsPerPage})`;
+    } else {
+      meta.textContent = `${res.totalLabels} labels · ${res.totalPages} roll row${res.totalPages === 1 ? '' : 's'}`;
+    }
+  }
+
+  if (res.totalLabels === 0) {
+    stage.innerHTML = `
+      <div class="bc-empty-stage">
+        <div style="font-size:36px; margin-bottom:8px;">🏷️</div>
+        <div style="font-weight:700; margin-bottom:4px;">No Barcode Labels Queued</div>
+        <div class="muted-text" style="font-size:12.5px;">Select one or more products on the left to preview printable labels here.</div>
+      </div>`;
+    return;
+  }
+  stage.innerHTML = res.html;
+}
+
+function printBarcodeLabels() {
+  const opts = getBarcodeOptions();
+  const res = buildBarcodePagesHTML(opts);
+  if (res.totalLabels === 0) {
+    if (typeof showToast === 'function') showToast('Add at least one product to print barcodes.', 'error');
+    else alert('Add at least one product to print barcodes.');
+    return;
+  }
+
+  const container = $('printContainer');
+  if (!container) return;
+
+  // Inject dynamic @page sizing so A4 sheets and thermal rolls match exact physical dimensions
+  let pageStyle = document.getElementById('bcDynamicPageStyle');
+  if (!pageStyle) {
+    pageStyle = document.createElement('style');
+    pageStyle.id = 'bcDynamicPageStyle';
+    document.head.appendChild(pageStyle);
+  }
+  if (opts.preset === 'roll-50x25') {
+    pageStyle.textContent = '@media print { @page { size: 50mm 25mm; margin: 0; } }';
+  } else if (opts.preset === 'roll-38x25-2up') {
+    pageStyle.textContent = '@media print { @page { size: 78mm 25mm; margin: 0; } }';
+  } else {
+    pageStyle.textContent = '@media print { @page { size: A4 portrait; margin: 0; } }';
+  }
+
+  container.innerHTML = res.html;
+  const cleanup = () => {
+    container.innerHTML = '';
+    if (pageStyle) pageStyle.textContent = '';
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  setTimeout(() => {
+    window.print();
+    setTimeout(cleanup, 1500);
   }, 60);
 }

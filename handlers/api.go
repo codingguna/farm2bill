@@ -25,17 +25,164 @@
 package handlers
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
 	"farm2bill/db"
 	"farm2bill/printer"
-	"strings"
 )
 
 // MasterAdminPIN is the default authorization token for master mode
 const MasterAdminPIN = "1234"
+
+const (
+	sessionTTL        = 12 * time.Hour
+	maxPinAttempts    = 5
+	pinLockoutWindow  = 5 * time.Minute
+)
+
+type sessionStore struct {
+	mu     sync.RWMutex
+	tokens map[string]time.Time
+}
+
+type pinAttemptTracker struct {
+	mu       sync.Mutex
+	attempts map[string]*pinAttempt
+}
+
+type pinAttempt struct {
+	failures    int
+	lockedUntil time.Time
+}
+
+var (
+	masterSessions = &sessionStore{tokens: make(map[string]time.Time)}
+	pinLimiter     = &pinAttemptTracker{attempts: make(map[string]*pinAttempt)}
+)
+
+func createSessionToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(b)
+	masterSessions.mu.Lock()
+	defer masterSessions.mu.Unlock()
+	now := time.Now()
+	for k, exp := range masterSessions.tokens {
+		if now.After(exp) {
+			delete(masterSessions.tokens, k)
+		}
+	}
+	masterSessions.tokens[token] = now.Add(sessionTTL)
+	return token, nil
+}
+
+func isValidSessionToken(token string) bool {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return false
+	}
+	masterSessions.mu.RLock()
+	exp, ok := masterSessions.tokens[token]
+	masterSessions.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	if time.Now().After(exp) {
+		masterSessions.mu.Lock()
+		delete(masterSessions.tokens, token)
+		masterSessions.mu.Unlock()
+		return false
+	}
+	return true
+}
+
+func revokeSessionToken(token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return
+	}
+	masterSessions.mu.Lock()
+	delete(masterSessions.tokens, token)
+	masterSessions.mu.Unlock()
+}
+
+// RevokeAllSessions invalidates every active LAN Master session token (called when Master PIN changes).
+func RevokeAllSessions() {
+	masterSessions.mu.Lock()
+	masterSessions.tokens = make(map[string]time.Time)
+	masterSessions.mu.Unlock()
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func isLoopbackIP(ip string) bool {
+	return ip == "127.0.0.1" || ip == "::1" || ip == "localhost"
+}
+
+func checkPinRateLimit(ip string) (bool, int) {
+	pinLimiter.mu.Lock()
+	defer pinLimiter.mu.Unlock()
+	a, ok := pinLimiter.attempts[ip]
+	if !ok {
+		return true, 0
+	}
+	now := time.Now()
+	if !a.lockedUntil.IsZero() && now.Before(a.lockedUntil) {
+		secs := int(time.Until(a.lockedUntil).Seconds()) + 1
+		return false, secs
+	}
+	if !a.lockedUntil.IsZero() && now.After(a.lockedUntil) {
+		a.failures = 0
+		a.lockedUntil = time.Time{}
+	}
+	return true, 0
+}
+
+func recordPinAttempt(ip string, ok bool) {
+	pinLimiter.mu.Lock()
+	defer pinLimiter.mu.Unlock()
+	if ok {
+		delete(pinLimiter.attempts, ip)
+		return
+	}
+	a, exists := pinLimiter.attempts[ip]
+	if !exists {
+		a = &pinAttempt{}
+		pinLimiter.attempts[ip] = a
+	}
+	a.failures++
+	if a.failures >= maxPinAttempts {
+		a.lockedUntil = time.Now().Add(pinLockoutWindow)
+	}
+}
+
+func verifyMasterPinConstantTime(entered string) bool {
+	active := []byte(strings.TrimSpace(db.GetMasterPin()))
+	cand := []byte(strings.TrimSpace(entered))
+	if len(active) == 0 || len(cand) != len(active) {
+		return false
+	}
+	return subtle.ConstantTimeCompare(cand, active) == 1
+}
 
 // JSON writes a standardized JSON response with specified HTTP status code.
 // Flow: sets Content-Type header -> sets Status Code -> encodes data struct to JSON stream.
@@ -55,13 +202,49 @@ func ErrorJSON(w http.ResponseWriter, status int, message string) {
 	JSON(w, status, map[string]string{"error": message})
 }
 
-// CORSMiddleware allows devices on the local Wi-Fi / LAN to access the billing server.
-// Flow: inspects method -> sets Allow-Origin, Methods, Headers -> handles OPTIONS preflight or forwards request.
+func isAllowedOrigin(origin, reqHost string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	// Exact same-origin match (works for localhost and LAN IP access)
+	if strings.EqualFold(u.Host, reqHost) {
+		return true
+	}
+	// Allow loopback variants on the same port only
+	oHost, oPort, oErr := net.SplitHostPort(u.Host)
+	if oErr != nil {
+		oHost = u.Host
+	}
+	rHost, rPort, rErr := net.SplitHostPort(reqHost)
+	if rErr != nil {
+		rHost = reqHost
+	}
+	if isLoopbackIP(oHost) && isLoopbackIP(rHost) && oPort == rPort {
+		return true
+	}
+	return false
+}
+
+// CORSMiddleware permits same-origin and matching loopback requests only,
+// blocking cross-site browser requests from external websites.
 func CORSMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Token")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Add("Vary", "Origin")
+
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" {
+			if isAllowedOrigin(origin, r.Host) {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Token")
+			} else if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+		}
+
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -70,28 +253,25 @@ func CORSMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// HasMasterAuth checks whether the incoming request originates from localhost or carries a valid Master PIN.
+// HasMasterAuth checks whether the incoming request originates from localhost
+// or carries a valid opaque session token issued by POST /api/auth/verify.
 func HasMasterAuth(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	isLocalhost := host == "127.0.0.1" || host == "::1" || host == "localhost"
-	if isLocalhost {
+	if isLoopbackIP(clientIP(r)) {
 		return true
 	}
-	adminToken := r.Header.Get("X-Admin-Token")
-	if adminToken == "" {
-		return false
-	}
-	activePIN := db.GetMasterPin()
-	return strings.TrimSpace(adminToken) == strings.TrimSpace(activePIN)
+	return isValidSessionToken(r.Header.Get("X-Admin-Token"))
 }
 
-// HandleAuthVerify handles POST /api/auth/verify to validate Master Admin PIN without exposing it in plaintext.
+// HandleAuthVerify handles POST /api/auth/verify with per-IP brute-force protection
+// and returns an opaque random session token (never echoing the raw PIN).
 func HandleAuthVerify(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		ErrorJSON(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	ip := clientIP(r)
+	if allowed, retrySecs := checkPinRateLimit(ip); !allowed {
+		ErrorJSON(w, http.StatusTooManyRequests, fmt.Sprintf("Too many failed PIN attempts. Try again in %d seconds.", retrySecs))
 		return
 	}
 	var req struct {
@@ -101,72 +281,80 @@ func HandleAuthVerify(w http.ResponseWriter, r *http.Request) {
 		ErrorJSON(w, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
-	activePIN := db.GetMasterPin()
-	if strings.TrimSpace(req.PIN) == strings.TrimSpace(activePIN) {
+	if verifyMasterPinConstantTime(req.PIN) {
+		recordPinAttempt(ip, true)
+		token, err := createSessionToken()
+		if err != nil {
+			ErrorJSON(w, http.StatusInternalServerError, "Failed to issue session token")
+			return
+		}
 		JSON(w, http.StatusOK, map[string]interface{}{
-			"ok":    true,
-			"token": activePIN,
+			"ok":        true,
+			"token":     token,
+			"expiresIn": int(sessionTTL.Seconds()),
 		})
 		return
 	}
+	recordPinAttempt(ip, false)
 	ErrorJSON(w, http.StatusUnauthorized, "Invalid Master PIN")
 }
 
-// MasterRoleMiddleware restricts management, inventory adjustments, and exports to the Master Host.
-//
-// WHAT IT DOES:
-//   Guarantees that smartphones/tablets accessing via http://<ip>:8080 can ONLY perform billing.
-//
-// HOW IT WORKS:
-//   1. Extracts the remote IP address of the caller.
-//   2. Checks if request originates from localhost (127.0.0.1, ::1) or carries valid X-Admin-Token.
-//   3. If caller is a remote client attempting a protected write/admin operation, returns 403 Forbidden.
-//   4. Safe read & billing operations (/api/products [GET], /api/bills [POST], /api/network-info)
-//      are permitted for all authorized Wi-Fi staff devices.
+// HandleAuthStatus handles GET /api/auth/status so clients verify master session without reading masterPin.
+func HandleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		ErrorJSON(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	JSON(w, http.StatusOK, map[string]bool{
+		"isMaster":  HasMasterAuth(r),
+		"localhost": isLoopbackIP(clientIP(r)),
+	})
+}
+
+// HandleAuthLogout handles POST /api/auth/logout to revoke the caller's session token.
+func HandleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		ErrorJSON(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	revokeSessionToken(r.Header.Get("X-Admin-Token"))
+	JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// isStaffAllowedRoute defines the explicit default-deny allow-list for unauthenticated LAN staff terminals.
+func isStaffAllowedRoute(method, path string) bool {
+	if !strings.HasPrefix(path, "/api/") {
+		return true // static assets & logos
+	}
+	switch {
+	case method == http.MethodPost && (path == "/api/auth/verify" || path == "/api/auth/logout"):
+		return true
+	case method == http.MethodGet && path == "/api/auth/status":
+		return true
+	case method == http.MethodGet && (path == "/api/settings" || path == "/api/network-info"):
+		return true
+	case method == http.MethodGet && (path == "/api/products" || strings.HasPrefix(path, "/api/products/barcode/")):
+		return true
+	case method == http.MethodGet && path == "/api/categories":
+		return true
+	case method == http.MethodGet && path == "/api/customers/lookup":
+		return true
+	case method == http.MethodPost && (path == "/api/bills" || path == "/api/print-queue"):
+		return true
+	default:
+		return false
+	}
+}
+
+// MasterRoleMiddleware enforces a default-deny authorization policy:
+// remote LAN terminals can only call the explicit staff billing allow-list
+// unless they present a valid session token from POST /api/auth/verify.
 func MasterRoleMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hasMasterAuth := HasMasterAuth(r)
-
-		path := r.URL.Path
-		method := r.Method
-
-		// Define protected management routes that remote mobile terminals CANNOT touch without master PIN:
-		isProtectedAdminAction := false
-
-		// 1. Settings modifications
-		if strings.HasPrefix(path, "/api/settings") && (method == http.MethodPut || method == http.MethodPost) {
-			isProtectedAdminAction = true
-		}
-		// 2. Database backup & restore
-		if strings.HasPrefix(path, "/api/backup") || strings.HasPrefix(path, "/api/restore") {
-			isProtectedAdminAction = true
-		}
-		// 3. Product catalog creation, editing, or deletion
-		if strings.HasPrefix(path, "/api/products") && (method == http.MethodPost || method == http.MethodDelete) {
-			isProtectedAdminAction = true
-		}
-		// 4. Inventory manual adjustment or production batch creation
-		if strings.HasPrefix(path, "/api/inventory/adjust") || strings.HasPrefix(path, "/api/inventory/production") {
-			isProtectedAdminAction = true
-		}
-		// 5. Procurement purchases and operational expenses logging or deletion
-		if strings.HasPrefix(path, "/api/purchases") || strings.HasPrefix(path, "/api/expenses") {
-			isProtectedAdminAction = true
-		}
-		// 6. Bill cancellation or modification (only master can modify or cancel a bill)
-		if strings.HasSuffix(path, "/cancel") || (strings.HasPrefix(path, "/api/bills/") && (method == http.MethodPut || method == http.MethodDelete)) {
-			isProtectedAdminAction = true
-		}
-		// 7. Full financial sales reports and GSTR-1 tax export
-		if strings.HasPrefix(path, "/api/reports/gstr1") || strings.HasPrefix(path, "/api/export/csv") {
-			isProtectedAdminAction = true
-		}
-
-		if isProtectedAdminAction && !hasMasterAuth {
+		if !HasMasterAuth(r) && !isStaffAllowedRoute(r.Method, r.URL.Path) {
 			ErrorJSON(w, http.StatusForbidden, "Access Denied: This operation is restricted to the Master System host. Enter Master PIN to unlock.")
 			return
 		}
-
 		next.ServeHTTP(w, r)
 	})
 }
