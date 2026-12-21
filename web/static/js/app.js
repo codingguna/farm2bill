@@ -3299,6 +3299,7 @@ document.addEventListener('click', () => {
 function renderBillsTableDirect(list) {
   const tbody = $('billsTableBody');
   const footer = $('billsSummaryFooter');
+  const topSummary = $('billsSummaryTop');
   if (!tbody) return;
   updateSortIcons('thSort_bill_', TABLE_SORT_STATE.bills.key, TABLE_SORT_STATE.bills.dir);
 
@@ -3323,15 +3324,15 @@ function renderBillsTableDirect(list) {
   if (!filtered || !filtered.length) {
     tbody.innerHTML = `<tr><td colspan="9" class="center muted-text" style="padding:24px;">No invoices found for the selected filter</td></tr>`;
     if (footer) footer.style.display = 'none';
+    if (topSummary) topSummary.style.display = 'none';
     return;
   }
 
-  if (footer) {
+  if (footer || topSummary) {
     const sumSub = filtered.reduce((acc, b) => acc + (b.subtotal || 0), 0);
     const sumTax = filtered.reduce((acc, b) => acc + (b.gstAmt || 0), 0);
     const sumGrand = filtered.reduce((acc, b) => acc + (b.grandTotal || 0), 0);
-    footer.style.display = 'flex';
-    footer.innerHTML = `
+    const summaryHtml = `
       <div><b>Showing ${filtered.length}</b> ${filtered.length === 1 ? 'invoice' : 'invoices'}</div>
       <div style="display:flex; gap:18px; flex-wrap:wrap;">
         <span>Subtotal: <b>${formatINR(sumSub)}</b></span>
@@ -3339,6 +3340,14 @@ function renderBillsTableDirect(list) {
         <span style="color:#14532d; font-size:13.5px;">Grand Total: <b>${formatINR(sumGrand)}</b></span>
       </div>
     `;
+    if (footer) {
+      footer.style.display = 'flex';
+      footer.innerHTML = summaryHtml;
+    }
+    if (topSummary) {
+      topSummary.style.display = 'flex';
+      topSummary.innerHTML = summaryHtml;
+    }
   }
 
   tbody.innerHTML = filtered.map(b => {
@@ -3401,6 +3410,7 @@ function switchBillsView(view) {
   const billsContainer = $('billsTableContainer');
   const returnsContainer = $('returnsTableContainer');
   const exportBar = $('billsExportBar');
+  const topSummary = $('billsSummaryTop');
 
   if (view === 'bills') {
     if (subtabBillsBtn) {
@@ -3429,6 +3439,7 @@ function switchBillsView(view) {
       subtabReturnsBtn.style.color = '#059669';
     }
     if (billsContainer) billsContainer.style.display = 'none';
+    if (topSummary) topSummary.style.display = 'none';
     if (returnsContainer) returnsContainer.style.display = 'block';
     if (exportBar) exportBar.style.display = 'none';
     loadReturns();

@@ -13,7 +13,7 @@
      3. fetch: Network-First for navigation & UI assets, falling back to cache if offline.
    ========================================================================== */
 
-const CACHE_NAME = 'farm2bill-v26';
+const CACHE_NAME = 'farm2bill-v27';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

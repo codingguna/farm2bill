@@ -1120,6 +1120,38 @@ func CancelBill(id string) error {
 		return err
 	}
 
+	// If the cancelled bill was the latest bill in its prefix/FY sequence,
+	// rewind meta.bill_seq so the very next bill reuses that exact bill number.
+	if parts := strings.Split(strings.TrimSpace(billNo), "/"); len(parts) >= 3 {
+		var cancelledSeq int
+		if _, parseErr := fmt.Sscanf(parts[len(parts)-1], "%d", &cancelledSeq); parseErr == nil && cancelledSeq > 0 {
+			prefixFY := strings.Join(parts[:len(parts)-1], "/")
+			rows2, qErr := tx.Query("SELECT bill_no FROM bills WHERE bill_no LIKE ?", prefixFY+"/%")
+			maxExisting := 0
+			if qErr == nil {
+				for rows2.Next() {
+					var bNo string
+					if err := rows2.Scan(&bNo); err == nil {
+						bp := strings.Split(bNo, "/")
+						if len(bp) >= 3 {
+							var num int
+							if _, err := fmt.Sscanf(bp[len(bp)-1], "%d", &num); err == nil && num > maxExisting {
+								maxExisting = num
+							}
+						}
+					}
+				}
+				rows2.Close()
+			}
+			if cancelledSeq > maxExisting {
+				_, err = tx.Exec("INSERT OR REPLACE INTO meta (key, val) VALUES ('bill_seq', ?)", fmt.Sprintf("%d", cancelledSeq))
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
+
 	return tx.Commit()
 }
 

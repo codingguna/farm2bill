@@ -314,3 +314,50 @@ func TestBlankBarcodeMultipleProductsAndNoSeqGap(t *testing.T) {
 		t.Fatalf("expected first valid bill to keep 0001 (no skipped seq), got %s", saved.BillNo)
 	}
 }
+
+func TestCancelLatestBillReusesNumber(t *testing.T) {
+	tmpDir := setupTestDB(t)
+	defer os.RemoveAll(tmpDir)
+
+	p := Product{ID: "cr1", NameEn: "Oil 1L", Price: 100, Stock: 20, Category: "Test"}
+	if err := SaveProduct(p); err != nil {
+		t.Fatalf("SaveProduct: %v", err)
+	}
+
+	makeBill := func() Bill {
+		b, err := CreateBillWithSeq(Bill{
+			ID:       GenID("b"),
+			Date:     "2026-12-21",
+			Customer: Customer{Name: "Test", Phone: "9000000000"},
+			Items:    []BillItem{{ProductID: "cr1", NameEn: "Oil 1L", Qty: 1, Price: 100, Amount: 100}},
+		}, "FPO", "2026-27")
+		if err != nil {
+			t.Fatalf("CreateBillWithSeq: %v", err)
+		}
+		return b
+	}
+
+	b1 := makeBill() // 0001
+	b2 := makeBill() // 0002
+	if b1.BillNo != "FPO/2026-27/0001" || b2.BillNo != "FPO/2026-27/0002" {
+		t.Fatalf("unexpected initial bills: %s, %s", b1.BillNo, b2.BillNo)
+	}
+
+	// Cancel latest bill (0002) -> next bill must reuse 0002
+	if err := CancelBill(b2.ID); err != nil {
+		t.Fatalf("CancelBill latest: %v", err)
+	}
+	b2Again := makeBill()
+	if b2Again.BillNo != "FPO/2026-27/0002" {
+		t.Fatalf("expected cancelled latest bill number 0002 to be reused, got %s", b2Again.BillNo)
+	}
+
+	// Cancel older bill (0001) while 0002 exists -> next bill must NOT drop back to 0001
+	if err := CancelBill(b1.ID); err != nil {
+		t.Fatalf("CancelBill older: %v", err)
+	}
+	b3 := makeBill()
+	if b3.BillNo != "FPO/2026-27/0003" {
+		t.Fatalf("expected next bill after cancelling older bill to be 0003, got %s", b3.BillNo)
+	}
+}
